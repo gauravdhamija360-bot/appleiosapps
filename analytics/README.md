@@ -9,6 +9,8 @@ The website loads GTM container **GTM-N9LHWWKX** on every page except `/admin`, 
 3. Copy the **Measurement ID**. It looks like `G-ABC123XYZ`.
 4. In the stream settings, keep **Enhanced measurement** on. It tracks page views, outbound clicks, site search and video. Turn its **Form interactions** off, because the site sends its own form events.
 
+> **Current setup (December 2026):** GA4 `G-WG5Q539F4Q` is loaded by a Google tag in GTM, and the website now sends all of its own events straight to that property with `gtag()` (see `frontend/src/analytics.js`). **Don't** import the three "GA4 event" tags below, or every event will be counted twice. Section 2 only applies if you remove the direct sending from the code.
+
 ## 2. Import the ready-made GTM container
 
 1. Go to <https://tagmanager.google.com> and open container **GTM-N9LHWWKX**.

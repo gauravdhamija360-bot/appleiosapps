@@ -12,7 +12,18 @@ export function track(event, params = {}) {
   if (!isTrackedPage()) return;
   window.dataLayer = window.dataLayer || [];
   window.dataLayer.push({ event, ...params });
+  sendToGA4(event, params);
   if (event === 'generate_lead') reportAdsConversion(params);
+}
+
+// ---------- Google Analytics 4 ----------
+// GA4 is loaded by the "Google tag" in GTM. The live GTM container has no GA4 *event* tags, so the site
+// sends its own events straight to GA4 with gtag(). Don't also add GA4 event tags in GTM, or every event counts twice.
+const GA4_ID = 'G-WG5Q539F4Q';
+
+function sendToGA4(event, params) {
+  if (typeof window.gtag !== 'function') return;
+  window.gtag('event', event, { ...params, send_to: GA4_ID });
 }
 
 // ---------- Google Ads conversion ----------

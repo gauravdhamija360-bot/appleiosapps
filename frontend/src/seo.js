@@ -209,8 +209,8 @@ export const pages = {
 pages['/ios-27-app-upgrade'] = {
   path: '/ios-27-app-upgrade',
   nav: 'iOS 27 App Upgrade',
-  title: 'Upgrade Your iOS App to iOS 27 & Apple Silicon | Apple iOS Apps',
-  description: 'Update your existing iPhone, iPad or Mac app for iOS 27, the latest Xcode SDK and Apple silicon (A-series & M-series). Free compatibility audit, quote in 24h.',
+  title: 'Upgrade Your App to iOS 27 & Apple Silicon | Apple iOS Apps',
+  description: 'Update your iPhone, iPad or Mac app for iOS 27, the latest Xcode SDK and Apple silicon (A & M-series chips). Free compatibility audit.',
   badge: 'iOS 27 app upgrades · Free compatibility audit',
   h1: ['Upgrade your app', 'for iOS 27 & Apple silicon.'],
   intro: 'Keep your app on the App Store and running at its best. We update existing iPhone, iPad and Mac apps to the latest Xcode and iOS 27 SDK, replace outdated code and optimise them for today’s A-series and M-series Apple silicon chips.',

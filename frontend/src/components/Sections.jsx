@@ -170,7 +170,7 @@ export function UpgradeSection() {
               {upgrade.why.map((w) => <li key={w}><CheckCircle2 size={20} /> {w}</li>)}
             </ul>
             <div className="btn-row" style={{ justifyContent: 'flex-start' }}>
-              <a href="#contact" className="btn btn-primary" onClick={() => track('upgrade_cta_click')}>{upgrade.cta}</a>
+              <a href="#contact" className="btn btn-primary">{upgrade.cta}</a>
               <button className="btn btn-secondary" onClick={openChat}>Ask about my app</button>
             </div>
           </Reveal>
