@@ -14,6 +14,75 @@ export function track(event, params = {}) {
   window.dataLayer.push({ event, ...params });
   sendToGA4(event, params);
   if (event === 'generate_lead') reportAdsConversion(params);
+  queueSiteEvent(event, params);
+}
+
+// ---------- Our own visitor records (admin console analytics) ----------
+const VISITOR_KEY = 'studio_visitor_id';
+
+/** Anonymous random id for this browser, shared by the chat widget and the console's visitor records. */
+export function getVisitorId() {
+  try {
+    let id = localStorage.getItem(VISITOR_KEY);
+    if (!id) {
+      id = crypto.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+      localStorage.setItem(VISITOR_KEY, id);
+    }
+    return id;
+  } catch { return null; }
+}
+
+const SKIP_EVENTS = new Set(['visitor_context', 'consent_update', 'engaged_time']);
+let eventQueue = [];
+let flushTimer = null;
+
+function queueSiteEvent(event, params) {
+  if (SKIP_EVENTS.has(event) || typeof window === 'undefined') return;
+  eventQueue.push({ event, params, path: window.location.pathname, at: new Date().toISOString() });
+  if (eventQueue.length >= 20) flushSiteEvents();
+  else if (!flushTimer) flushTimer = setTimeout(flushSiteEvents, 4000);
+}
+
+function flushSiteEvents(useBeacon = false) {
+  clearTimeout(flushTimer);
+  flushTimer = null;
+  if (!eventQueue.length) return;
+  const visitorId = getVisitorId();
+  const body = JSON.stringify({ visitorId, events: eventQueue.splice(0, 50) });
+  if (!visitorId) return;
+  try {
+    if (useBeacon && navigator.sendBeacon) navigator.sendBeacon('/api/events', new Blob([body], { type: 'application/json' }));
+    else fetch('/api/events', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true }).catch(() => {});
+  } catch { /* ignore */ }
+}
+
+// Engaged time and scroll depth for the page being viewed (sent with the chat widget's presence heartbeat).
+// Time only counts while the tab is visible and the visitor has moved, scrolled, tapped or typed in the last minute.
+const page = { path: null, seconds: 0, scroll: 0 };
+let lastActivity = Date.now();
+
+function resetPageIfMoved() {
+  if (page.path !== window.location.pathname) Object.assign(page, { path: window.location.pathname, seconds: 0, scroll: 0 });
+}
+
+export function pageEngagement() {
+  resetPageIfMoved();
+  return { seconds: page.seconds, scroll: page.scroll };
+}
+
+function watchPageEngagement() {
+  const mark = () => { lastActivity = Date.now(); };
+  for (const ev of ['pointermove', 'pointerdown', 'keydown', 'scroll', 'touchstart', 'wheel']) window.addEventListener(ev, mark, { passive: true });
+  setInterval(() => {
+    resetPageIfMoved();
+    if (document.visibilityState === 'visible' && Date.now() - lastActivity < 60000) page.seconds += 1;
+    const doc = document.documentElement;
+    const max = doc.scrollHeight - window.innerHeight;
+    const pct = max <= 0 ? 100 : Math.min(100, Math.round((window.scrollY / max) * 100));
+    if (pct > page.scroll) page.scroll = pct;
+  }, 1000);
+  window.addEventListener('pagehide', () => flushSiteEvents(true));
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushSiteEvents(true); });
 }
 
 // ---------- Google Analytics 4 ----------
@@ -179,6 +248,7 @@ export function initAnalytics() {
     returning_visitor: Boolean(a && Date.now() - Date.parse(a.first_seen) > 30 * 60 * 1000),
   });
   document.addEventListener('click', onClick, true);
+  watchPageEngagement();
   watchSections();
   watchScrollDepth();
   watchEngagedTime();

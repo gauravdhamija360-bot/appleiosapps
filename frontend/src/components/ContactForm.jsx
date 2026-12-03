@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { Mail, Clock, MessageCircle, ShieldCheck, CheckCircle2, Send } from 'lucide-react';
 import { appTypeOptions, budgetOptions, timelineOptions, engagementOptions, brand } from '../data.js';
 import { Reveal } from './Sections.jsx';
-import { track, getAttribution } from '../analytics.js';
+import { track, getAttribution, getVisitorId } from '../analytics.js';
 
 const empty = { name: '', email: '', phone: '', company: '', appType: '', engagement: '', budget: '', timeline: '', message: '' };
 
@@ -53,7 +53,7 @@ export default function ContactForm() {
       const res = await fetch('/api/inquiries', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...values, attribution: getAttribution() }),
+        body: JSON.stringify({ ...values, attribution: getAttribution(), visitorId: getVisitorId() }),
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));

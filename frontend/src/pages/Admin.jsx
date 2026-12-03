@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
-import { MessagesSquare, Inbox, LogOut, ArrowUp, UserPlus, XCircle, Bot, RefreshCw, Users, Smartphone, Monitor, Tablet, Send, MapPin, Search, Trash2, X } from 'lucide-react';
+import { MessagesSquare, Inbox, LogOut, ArrowUp, UserPlus, XCircle, Bot, RefreshCw, Users, Smartphone, Monitor, Tablet, Send, MapPin, Search, Trash2, X, BarChart3 } from 'lucide-react';
 import { Logo } from '../components/Nav.jsx';
 import { brand } from '../data.js';
+import Analytics, { dur, EVENT_NAMES } from './Analytics.jsx';
 
 const TOKEN_KEY = 'studio_agent_token';
 const AVAILABLE_KEY = 'studio_agent_available';
@@ -59,6 +60,42 @@ function sourceLabel(a) {
   return a.campaign ? `${main} · ${a.campaign}` : main || '—';
 }
 
+/** Rows-per-page choice, remembered per list. */
+function usePageSize(key, initial = 25) {
+  const [size, setSize] = useState(() => Number(localStorage.getItem(`studio_page_${key}`)) || initial);
+  const update = (n) => { setSize(n); localStorage.setItem(`studio_page_${key}`, String(n)); };
+  return [size, update];
+}
+
+/** Pagination bar: "Showing 1–25 of 240", rows-per-page picker and page buttons. */
+function Pager({ total, page, size, onPage, onSize, sizes = [10, 25, 50, 100], noun = 'records', compact }) {
+  const pages = Math.max(1, Math.ceil(total / size));
+  if (total <= Math.min(...sizes) && page === 0) return null;
+  const from = total ? page * size + 1 : 0;
+  const to = Math.min(total, (page + 1) * size);
+  const start = Math.max(0, Math.min(page - 2, pages - 5));
+  const nums = Array.from({ length: Math.min(5, pages) }, (_, i) => start + i);
+  return (
+    <div className={`pager${compact ? ' compact' : ''}`}>
+      <span className="pager-info">{from}–{to} of {total.toLocaleString()} {noun}</span>
+      <label className="pager-size">
+        {!compact && 'Rows per page'}
+        <select value={size} onChange={(e) => { onSize(Number(e.target.value)); onPage(0); }} aria-label="Rows per page">
+          {sizes.map((n) => <option key={n} value={n}>{n}</option>)}
+        </select>
+      </label>
+      <div className="pager-nav">
+        <button onClick={() => onPage(0)} disabled={page === 0} aria-label="First page">«</button>
+        <button onClick={() => onPage(page - 1)} disabled={page === 0} aria-label="Previous page">‹</button>
+        {!compact && nums.map((n) => <button key={n} className={n === page ? 'active' : ''} onClick={() => onPage(n)} aria-current={n === page ? 'page' : undefined}>{n + 1}</button>)}
+        {compact && <span className="pager-of">{page + 1}/{pages}</span>}
+        <button onClick={() => onPage(page + 1)} disabled={page >= pages - 1} aria-label="Next page">›</button>
+        <button onClick={() => onPage(pages - 1)} disabled={page >= pages - 1} aria-label="Last page">»</button>
+      </div>
+    </div>
+  );
+}
+
 function Login({ onLogin }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -97,6 +134,8 @@ function Chats({ token, socket, focusId, agentName, onlineSessions }) {
   const [messages, setMessages] = useState([]);
   const [draft, setDraft] = useState('');
   const [visitorTyping, setVisitorTyping] = useState(false);
+  const [chatPage, setChatPage] = useState(0);
+  const [chatSize, setChatSize] = usePageSize('chats', 25);
   const bodyRef = useRef(null);
   const activeRef = useRef(null);
   activeRef.current = activeId;
@@ -156,11 +195,11 @@ function Chats({ token, socket, focusId, agentName, onlineSessions }) {
     <div className="inbox">
       <div className="inbox-list">
         <div className="inbox-filter">
-          {['open', 'closed'].map((f) => <button key={f} className={`chip${filter === f ? ' active' : ''}`} onClick={() => setFilter(f)}>{f === 'open' ? 'Open' : 'Closed'}</button>)}
+          {['open', 'closed'].map((f) => <button key={f} className={`chip${filter === f ? ' active' : ''}`} onClick={() => { setFilter(f); setChatPage(0); }}>{f === 'open' ? 'Open' : 'Closed'}</button>)}
           <button className="chip" onClick={load} aria-label="Refresh" style={{ marginLeft: 'auto' }}><RefreshCw size={14} /></button>
         </div>
         {sessions.length === 0 && <div className="empty" style={{ height: 200 }}>No {filter} conversations yet.</div>}
-        {sessions.map((s) => (
+        {sessions.slice(chatPage * chatSize, (chatPage + 1) * chatSize).map((s) => (
           <div key={s.id} className={`inbox-item${s.id === activeId ? ' active' : ''}`} onClick={() => setActiveId(s.id)}>
             <div className="row">
               <strong>{s.visitor_name || s.visitor_email || `Visitor ${s.id.slice(0, 5)}`}{onlineSessions?.has(s.id) && <span className="online-tag"> · on site</span>}</strong>
@@ -173,6 +212,7 @@ function Chats({ token, socket, focusId, agentName, onlineSessions }) {
             </div>
           </div>
         ))}
+        <Pager compact total={sessions.length} page={Math.min(chatPage, Math.max(0, Math.ceil(sessions.length / chatSize) - 1))} size={chatSize} onPage={setChatPage} onSize={setChatSize} noun="chats" />
       </div>
       <div className="convo">
         {!active ? (
@@ -248,28 +288,82 @@ function Visitors({ socket, visitors, agentName, onOpenChat }) {
       onOpenChat(res.sessionId);
     });
   };
+  const [livePage, setLivePage] = useState(0);
+  const [liveSize, setLiveSize] = usePageSize('live', 25);
+  const lastPage = Math.max(0, Math.ceil(visitors.length / liveSize) - 1);
+  const shownPage = Math.min(livePage, lastPage);
+
+  const count = (fn) => visitors.filter(fn).length;
+  const devices = ['mobile', 'desktop', 'tablet'].map((d) => ({ d, n: count((v) => v.device === d) }));
+  const topPages = Object.entries(visitors.reduce((m, v) => { const k = v.title?.split(' | ')[0] || v.pagePath || v.path; m[k] = (m[k] || 0) + 1; return m; }, {}))
+    .sort((a, b) => b[1] - a[1]).slice(0, 4);
+  const DEV_COLORS = { mobile: '#257de0', desktop: '#f47230', tablet: '#00b894' };
 
   return (
-    <div className="table-wrap">
-      <table className="visitors">
-        <thead><tr><th>Visitor</th><th>Location</th><th>Viewing now</th><th>Pages</th><th>Source</th><th>Device</th><th>On site</th><th>Chat</th><th /></tr></thead>
-        <tbody>
-          {visitors.length === 0 && <tr><td colSpan={9} className="empty" style={{ height: 160 }}>Nobody is on the website right now. Visitors appear here live.</td></tr>}
-          {visitors.map((v) => (
-            <tr key={v.id}>
-              <td>
-                <span className={`live${v.visible ? '' : ' idle'}`} title={v.visible ? 'Looking at the site' : 'Site is in a background tab'} />
-                <strong>{v.chat?.visitor_name || v.chat?.visitor_email || `Visitor ${v.id.slice(0, 5)}`}</strong>
-                {v.chat?.visitor_email && v.chat?.visitor_name && <><br /><small>{v.chat.visitor_email}</small></>}
-              </td>
-              <td>{place(v)}<br /><small>IP {v.ip || '—'}</small></td>
-              <td><span className="page-title" title={v.title}>{v.title?.split(' | ')[0] || v.path}</span><small>{v.path}</small></td>
-              <td>{v.pages.length}</td>
-              <td>{v.source || '—'}</td>
-              <td title={[v.screen, v.language].filter(Boolean).join(' · ')}><DeviceIcon d={v.device} /> <small>{[v.browser, v.os].filter(Boolean).join(' · ')}</small></td>
-              <td style={{ whiteSpace: 'nowrap' }}>{ago(v.firstSeen)}</td>
-              <td>{chatBadge(v)}</td>
-              <td style={{ whiteSpace: 'nowrap' }}>
+    <div className="live">
+      <div className="live-hero">
+        <div className="live-count">
+          <span><i className="pulse" /> On the site right now</span>
+          <strong>{visitors.length}</strong>
+          <small>{count((v) => v.visible)} looking at it now · {count((v) => !v.visible)} in a background tab</small>
+        </div>
+        <div className="live-block">
+          <span className="live-label">Devices</span>
+          {visitors.length ? (
+            <>
+              <div className="live-seg">{devices.filter((x) => x.n).map((x) => <i key={x.d} style={{ flexGrow: x.n, background: DEV_COLORS[x.d] }} title={`${x.d}: ${x.n}`} />)}</div>
+              <div className="an-legend">{devices.map((x) => <span key={x.d}><i style={{ background: DEV_COLORS[x.d] }} />{x.d[0].toUpperCase() + x.d.slice(1)} · {x.n}</span>)}</div>
+            </>
+          ) : <small className="muted">—</small>}
+        </div>
+        <div className="live-block">
+          <span className="live-label">Chat</span>
+          <div className="live-chips">
+            <span className="mode bot">{count((v) => v.chat?.mode === 'bot' && v.chat?.status === 'open')} with AI</span>
+            <span className="mode waiting">{count((v) => v.chat?.mode === 'waiting')} want a human</span>
+            <span className="mode agent">{count((v) => v.chat?.mode === 'agent')} with the team</span>
+          </div>
+        </div>
+        <div className="live-block">
+          <span className="live-label">Top pages right now</span>
+          {topPages.length ? <ol className="live-top">{topPages.map(([t, n]) => <li key={t}><span>{t}</span><strong>{n}</strong></li>)}</ol> : <small className="muted">—</small>}
+        </div>
+      </div>
+
+      {visitors.length === 0 ? (
+        <div className="live-empty"><Users size={36} /><strong>Nobody is on the website right now</strong><span>Visitors appear here within a few seconds of opening any page.</span></div>
+      ) : (
+        <>
+        <div className="live-grid">
+          {visitors.slice(shownPage * liveSize, (shownPage + 1) * liveSize).map((v) => (
+            <article key={v.id} className={`live-card${v.chat?.mode === 'waiting' ? ' needs' : ''}${v.visible ? '' : ' idle'}`}>
+              <header>
+                <span className={`live-avatar ${v.device}`}><DeviceIcon d={v.device} /></span>
+                <div className="live-who">
+                  <strong>{v.chat?.visitor_name || v.chat?.visitor_email || `Visitor ${v.id.slice(0, 5)}`}</strong>
+                  <small><i className={v.visible ? 'pulse' : 'dot-idle'} />{v.visible ? 'Active now' : 'Background tab'} · {ago(v.firstSeen)} on site</small>
+                </div>
+                {chatBadge(v)}
+              </header>
+              <div className="live-page">
+                <small>Viewing</small>
+                <strong title={v.title}>{v.title?.split(' | ')[0] || v.path}</strong>
+                <span>{v.path}</span>
+                <div className="live-meter" title={`Scrolled ${v.scroll || 0}% of this page`}><i style={{ width: `${Math.max(2, v.scroll || 0)}%` }} /></div>
+                <small className="muted">{v.engagedSeconds ? `${ago(Date.now() - v.engagedSeconds * 1000)} active on this page` : 'Just arrived'} · scrolled {v.scroll || 0}%</small>
+              </div>
+              {v.pages.length > 1 && (
+                <div className="live-journey" title="Pages this visit, in order">
+                  {v.pages.slice(-5).map((pg, i, arr) => <span key={i} className={i === arr.length - 1 ? 'now' : ''}>{pg === '/' ? 'Home' : pg.replace(/^\//, '').replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()).replace(/\bIos\b/g, 'iOS')}</span>)}
+                </div>
+              )}
+              <dl className="live-facts">
+                <div><dt>Location</dt><dd>{place(v)}</dd></div>
+                <div><dt>Source</dt><dd>{v.source || '(direct)'}</dd></div>
+                <div><dt>Device</dt><dd>{[v.browser, v.os].filter(Boolean).join(' · ') || '—'}</dd></div>
+                <div><dt>IP</dt><dd>{v.ip || '—'}</dd></div>
+              </dl>
+              <footer>
                 {inviting === v.id ? (
                   <div className="invite-box">
                     <textarea rows={3} value={draft} onChange={(e) => setDraft(e.target.value)} />
@@ -285,13 +379,15 @@ function Visitors({ socket, visitors, agentName, onOpenChat }) {
                 ) : v.chat && v.chat.status === 'open' ? (
                   <button className="btn btn-primary btn-sm" onClick={() => onOpenChat(v.chat.id)}><MessagesSquare size={13} /> Open chat</button>
                 ) : (
-                  <button className="btn btn-secondary btn-sm" onClick={() => startInvite(v)}><UserPlus size={13} /> Start chat</button>
+                  <button className="btn btn-secondary btn-sm" onClick={() => startInvite(v)}><UserPlus size={13} /> Start chat as a human</button>
                 )}
-              </td>
-            </tr>
+              </footer>
+            </article>
           ))}
-        </tbody>
-      </table>
+        </div>
+        <Pager total={visitors.length} page={shownPage} size={liveSize} onPage={setLivePage} onSize={setLiveSize} sizes={[10, 25, 50, 100]} noun="visitors on site" />
+        </>
+      )}
     </div>
   );
 }
@@ -328,8 +424,21 @@ function VisitorMap({ token }) {
   );
 }
 
+/** Page views and actions merged, newest first. */
+const timeline = (d) => [...d.pageviews.map((p) => ({ kind: 'page', at: p.created_at, p })), ...d.events.map((e) => ({ kind: 'event', at: e.created_at, e }))]
+  .sort((a, b) => new Date(b.at) - new Date(a.at));
+
+/** The useful detail of an action, e.g. which button or FAQ. */
+function eventDetail(e) {
+  const p = e.params || {};
+  return p.cta_text || p.nav_item || p.footer_item || p.faq_question || p.section_id || p.link_url || p.quick_reply || p.category || p.app_category || p.lead_source || '';
+}
+
 function VisitorDetail({ token, id, onClose, onDeleted, onOpenChat }) {
   const [data, setData] = useState(null);
+  const [tlPage, setTlPage] = useState(0);
+  const [tlSize, setTlSize] = usePageSize('timeline', 25);
+  useEffect(() => setTlPage(0), [id]);
   useEffect(() => { setData(null); api(`/admin/visitors/${id}`, token).then(setData); }, [id, token]);
   const remove = async () => {
     const withChats = data?.chats.length > 0 && window.confirm(`Also delete this visitor's ${data.chats.length} chat conversation(s)? Press Cancel to keep the chats.`);
@@ -364,6 +473,7 @@ function VisitorDetail({ token, id, onClose, onDeleted, onOpenChat }) {
             {row('Last seen', time(v.last_seen))}
             {row('Visits', String(v.visits))}
             {row('Page views', String(v.page_views))}
+            {row('Engaged time', dur(v.engaged_sec || 0))}
             {row('Browser', v.user_agent)}
           </dl>
           <h4>Chats ({data.chats.length})</h4>
@@ -374,10 +484,32 @@ function VisitorDetail({ token, id, onClose, onDeleted, onOpenChat }) {
               <button className="btn btn-secondary btn-sm" onClick={() => onOpenChat(c.id, c.status)}>Open</button>
             </div>
           ))}
-          <h4>Pages viewed ({data.pageviews.length})</h4>
-          <ol className="pv-list">
-            {data.pageviews.map((p, i) => <li key={i}><span>{p.title?.split(' | ')[0] || p.path}</span><small>{p.path} · {time(p.created_at)}</small></li>)}
+          {data.quotes?.length > 0 && (
+            <>
+              <h4>Quote requests ({data.quotes.length})</h4>
+              {data.quotes.map((q) => (
+                <div key={q.id} className="detail-chat">
+                  <div><strong>{q.name}</strong> <small>{time(q.created_at)} · {q.status}</small><br /><small>{q.email} · {q.app_type}</small></div>
+                </div>
+              ))}
+            </>
+          )}
+          <h4>Activity timeline</h4>
+          <ol className="timeline">
+            {timeline(data).slice(tlPage * tlSize, (tlPage + 1) * tlSize)
+              .map((x, i) => x.kind === 'page' ? (
+                <li key={i} className="tl-page">
+                  <span>Opened <strong>{x.p.title?.split(' | ')[0] || x.p.path}</strong></span>
+                  <small>{time(x.at)} · {x.p.path} · {dur(x.p.duration_sec)} active · scrolled {x.p.max_scroll}%</small>
+                </li>
+              ) : (
+                <li key={i} className="tl-event">
+                  <span>{EVENT_NAMES[x.e.event] || x.e.event.replace(/_/g, ' ')}{eventDetail(x.e) && <> — <em>{eventDetail(x.e)}</em></>}</span>
+                  <small>{time(x.at)} · {x.e.path}</small>
+                </li>
+              ))}
           </ol>
+          <Pager compact total={timeline(data).length} page={tlPage} size={tlSize} onPage={setTlPage} onSize={setTlSize} noun="entries" />
         </div>
       )}
     </div>
@@ -389,8 +521,11 @@ function Records({ token, onOpenChat }) {
   const [data, setData] = useState({ total: 0, rows: [] });
   const [page, setPage] = useState(0);
   const [selected, setSelected] = useState(null);
-  const PAGE = 100;
-  const load = useCallback(() => api(`/admin/visitors?limit=${PAGE}&offset=${page * PAGE}&q=${encodeURIComponent(q)}`, token).then(setData), [token, page, q]);
+  const [PAGE, setPageSize] = usePageSize('records', 25);
+  const load = useCallback(() => api(`/admin/visitors?limit=${PAGE}&offset=${page * PAGE}&q=${encodeURIComponent(q)}`, token).then((d) => {
+    if (!d.rows.length && page > 0) return setPage(page - 1);
+    setData(d);
+  }), [token, page, q, PAGE]);
   useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t); }, [load]);
 
   return (
@@ -404,9 +539,9 @@ function Records({ token, onOpenChat }) {
             <small>{data.total} visitors</small>
           </div>
           <table className="visitors">
-            <thead><tr><th>Last seen</th><th>Visitor</th><th>Location</th><th>IP</th><th>Device</th><th>Source</th><th>Visits</th><th>Pages</th><th>Chats</th></tr></thead>
+            <thead><tr><th>Last seen</th><th>Visitor</th><th>Location</th><th>IP</th><th>Device</th><th>Source</th><th>Visits</th><th>Pages</th><th>Engaged</th><th>Chats</th></tr></thead>
             <tbody>
-              {data.rows.length === 0 && <tr><td colSpan={9} className="empty" style={{ height: 140 }}>No visitor records yet.</td></tr>}
+              {data.rows.length === 0 && <tr><td colSpan={10} className="empty" style={{ height: 140 }}>No visitor records yet.</td></tr>}
               {data.rows.map((v) => (
                 <tr key={v.id} className={`clickable${selected === v.id ? ' selected' : ''}`} onClick={() => setSelected(v.id)}>
                   <td style={{ whiteSpace: 'nowrap' }}>{time(v.last_seen)}</td>
@@ -417,18 +552,13 @@ function Records({ token, onOpenChat }) {
                   <td>{sourceLabel(v.attribution)}</td>
                   <td>{v.visits}</td>
                   <td>{v.page_views}</td>
+                  <td style={{ whiteSpace: 'nowrap' }}>{v.engaged_sec ? dur(v.engaged_sec) : '—'}</td>
                   <td>{v.chats || ''}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-          {data.total > PAGE && (
-            <div className="records-tools" style={{ justifyContent: 'center' }}>
-              <button className="chip" disabled={page === 0} onClick={() => setPage(page - 1)}>← Newer</button>
-              <small>Page {page + 1} of {Math.ceil(data.total / PAGE)}</small>
-              <button className="chip" disabled={(page + 1) * PAGE >= data.total} onClick={() => setPage(page + 1)}>Older →</button>
-            </div>
-          )}
+          <Pager total={data.total} page={page} size={PAGE} onPage={setPage} onSize={setPageSize} noun="visitors" />
         </div>
         {selected && (
           <VisitorDetail token={token} id={selected} onClose={() => setSelected(null)} onOpenChat={onOpenChat}
@@ -443,13 +573,21 @@ const STATUSES = ['new', 'contacted', 'quoted', 'won', 'lost'];
 
 function Inquiries({ token, socket }) {
   const [rows, setRows] = useState([]);
-  useEffect(() => { api('/admin/inquiries', token).then(setRows); }, [token]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(0);
+  const [size, setSize] = usePageSize('quotes', 25);
+  useEffect(() => {
+    api(`/admin/inquiries?limit=${size}&offset=${page * size}`, token).then((d) => {
+      if (!d.rows.length && page > 0) return setPage(page - 1);
+      setRows(d.rows); setTotal(d.total);
+    });
+  }, [token, page, size]);
   useEffect(() => {
     if (!socket) return;
-    const onNew = (r) => setRows((p) => [r, ...p]);
+    const onNew = (r) => { setTotal((t) => t + 1); if (page === 0) setRows((p) => [r, ...p].slice(0, size)); };
     socket.on('inquiry:new', onNew);
     return () => socket.off('inquiry:new', onNew);
-  }, [socket]);
+  }, [socket, page, size]);
 
   const update = async (id, status) => {
     const updated = await api(`/admin/inquiries/${id}`, token, { method: 'PATCH', body: JSON.stringify({ status }) });
@@ -475,13 +613,14 @@ function Inquiries({ token, socket }) {
           ))}
         </tbody>
       </table>
+      <Pager total={total} page={page} size={size} onPage={setPage} onSize={setSize} noun="quote requests" />
     </div>
   );
 }
 
 export default function Admin() {
   const [token, setToken] = useState(() => localStorage.getItem(TOKEN_KEY));
-  const [tab, setTab] = useState('chats');
+  const [tab, setTab] = useState('analytics');
   const [socket, setSocket] = useState(null);
   const [stats, setStats] = useState(null);
   const [available, setAvailable] = useState(() => localStorage.getItem(AVAILABLE_KEY) !== 'false');
@@ -527,6 +666,9 @@ export default function Admin() {
       <div className="admin-bar">
         <a href="/" className="nav-brand" style={{ color: 'var(--ink)' }}><Logo /> Console</a>
         <div className="tabs">
+          <button className={tab === 'analytics' ? 'active' : ''} onClick={() => setTab('analytics')}>
+            <BarChart3 size={15} /> Analytics
+          </button>
           <button className={tab === 'chats' ? 'active' : ''} onClick={() => setTab('chats')}>
             <MessagesSquare size={15} /> Live chats {stats?.waiting_chats > 0 && <span className="count">{stats.waiting_chats}</span>}
           </button>
@@ -547,13 +689,14 @@ export default function Admin() {
         <button className="btn btn-sm" style={{ background: '#f2f2f7' }} onClick={logout}><LogOut size={14} /> Sign out</button>
       </div>
       <main className="admin-main">
-        <div className="admin-stats">
+        {tab !== 'analytics' && tab !== 'visitors' && <div className="admin-stats">
           <div className="admin-stat"><span>Visitors on site now</span><strong>{visitors.length}</strong></div>
           <div className="admin-stat"><span>Open chats</span><strong>{stats?.open_chats ?? '–'}</strong></div>
           <div className="admin-stat"><span>Waiting for a human</span><strong>{stats?.waiting_chats ?? '–'}</strong></div>
           <div className="admin-stat"><span>New quote requests</span><strong>{stats?.new_inquiries ?? '–'}</strong></div>
           <div className="admin-stat"><span>Total quote requests</span><strong>{stats?.total_inquiries ?? '–'}</strong></div>
-        </div>
+        </div>}
+        {tab === 'analytics' && <Analytics token={token} api={api} liveCount={visitors.length} />}
         {tab === 'chats' && <Chats token={token} socket={socket} focusId={focusChat} agentName={agentName} onlineSessions={new Set(visitors.filter((v) => v.inChat).map((v) => v.chatSessionId))} />}
         {tab === 'visitors' && <Visitors socket={socket} visitors={visitors} agentName={agentName} onOpenChat={openChat} />}
         {tab === 'records' && <Records token={token} onOpenChat={openChat} />}

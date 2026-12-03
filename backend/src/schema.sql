@@ -98,3 +98,23 @@ CREATE INDEX IF NOT EXISTS visitor_pageviews_visitor_idx ON visitor_pageviews (v
 ALTER TABLE chat_sessions ADD COLUMN IF NOT EXISTS visitor_id TEXT;
 ALTER TABLE chat_sessions ADD COLUMN IF NOT EXISTS ip TEXT;
 CREATE INDEX IF NOT EXISTS chat_sessions_visitor_idx ON chat_sessions (visitor_id);
+
+-- Engagement: active time and scroll depth per page view, total engaged time per visitor, and on-site actions.
+ALTER TABLE visitor_pageviews ADD COLUMN IF NOT EXISTS duration_sec INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE visitor_pageviews ADD COLUMN IF NOT EXISTS max_scroll  INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE visitors          ADD COLUMN IF NOT EXISTS engaged_sec INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS visitor_pageviews_created_idx ON visitor_pageviews (created_at);
+
+CREATE TABLE IF NOT EXISTS visitor_events (
+  id          BIGSERIAL PRIMARY KEY,
+  visitor_id  TEXT NOT NULL REFERENCES visitors(id) ON DELETE CASCADE,
+  event       TEXT NOT NULL,
+  path        TEXT,
+  params      JSONB,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS visitor_events_visitor_idx ON visitor_events (visitor_id, id);
+CREATE INDEX IF NOT EXISTS visitor_events_created_idx ON visitor_events (created_at);
+
+-- Which visitor sent a quote request (for the console's visitor journey).
+ALTER TABLE inquiries ADD COLUMN IF NOT EXISTS visitor_id TEXT;

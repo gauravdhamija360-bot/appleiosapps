@@ -35,10 +35,11 @@ export function createRouter(io) {
     }
     const d = parsed.data;
     const { rows } = await query(
-      `INSERT INTO inquiries (name, email, phone, company, app_type, engagement, budget, timeline, message, attribution)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
+      `INSERT INTO inquiries (name, email, phone, company, app_type, engagement, budget, timeline, message, attribution, visitor_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
       [d.name, d.email.toLowerCase(), d.phone || null, d.company || null, d.appType, d.engagement || null,
-        d.budget || null, d.timeline || null, d.message, cleanAttribution(req.body.attribution)],
+        d.budget || null, d.timeline || null, d.message, cleanAttribution(req.body.attribution),
+        /^[0-9a-z-]{8,40}$/i.test(String(req.body.visitorId || '')) ? String(req.body.visitorId) : null],
     );
     io.to('agents').emit('inquiry:new', rows[0]);
     res.status(201).json({ id: rows[0].id });
@@ -71,10 +72,16 @@ export function createRouter(io) {
 
   router.get('/admin/inquiries', requireAgent, async (req, res) => {
     const status = req.query.status;
+    // Without limit/offset the console gets a plain array (older clients); with them, { total, rows }.
+    const paged = req.query.limit !== undefined;
+    const limit = Math.min(Math.max(Number(req.query.limit) || 25, 1), 500);
+    const offset = Math.max(Number(req.query.offset) || 0, 0);
     const { rows } = status
-      ? await query('SELECT * FROM inquiries WHERE status = $1 ORDER BY created_at DESC LIMIT 500', [status])
-      : await query('SELECT * FROM inquiries ORDER BY created_at DESC LIMIT 500');
-    res.json(rows);
+      ? await query('SELECT *, count(*) OVER()::int AS total FROM inquiries WHERE status = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3', [status, paged ? limit : 500, offset])
+      : await query('SELECT *, count(*) OVER()::int AS total FROM inquiries ORDER BY created_at DESC LIMIT $1 OFFSET $2', [paged ? limit : 500, offset]);
+    if (!paged) return res.json(rows);
+    const total = rows[0]?.total ?? (offset ? (await query('SELECT count(*)::int AS n FROM inquiries' + (status ? ' WHERE status = $1' : ''), status ? [status] : [])).rows[0].n : 0);
+    res.json({ total, rows });
   });
 
   const inquiryUpdate = z.object({
@@ -103,7 +110,7 @@ export function createRouter(io) {
          FROM chat_sessions s
          LEFT JOIN agents a ON a.id = s.agent_id
          LEFT JOIN visitors v ON v.id = s.visitor_id
-       WHERE s.status = $1 ORDER BY s.updated_at DESC LIMIT 200`,
+       WHERE s.status = $1 ORDER BY s.updated_at DESC LIMIT 1000`,
       [status],
     );
     res.json(rows);
@@ -120,10 +127,127 @@ export function createRouter(io) {
     res.status(rowCount ? 204 : 404).end();
   });
 
+  // ---------- Analytics (visitor trends for the console dashboard) ----------
+  const RANGES = {
+    '24h': { interval: '24 hours', bucket: 'hour' },
+    '7d': { interval: '7 days', bucket: 'day' },
+    '30d': { interval: '30 days', bucket: 'day' },
+    '90d': { interval: '90 days', bucket: 'day' },
+    '12m': { interval: '12 months', bucket: 'week' },
+    all: { interval: null, bucket: 'month' },
+  };
+  router.get('/admin/analytics', requireAgent, async (req, res) => {
+    const range = RANGES[req.query.range] ? String(req.query.range) : '30d';
+    const { bucket } = RANGES[range];
+    // Charts are bucketed in the admin's own time zone.
+    const tzWanted = String(req.query.tz || 'UTC').slice(0, 60);
+    const { rows: tzOk } = await query('SELECT 1 FROM pg_timezone_names WHERE name = $1', [tzWanted]);
+    const tz = tzOk.length ? tzWanted : 'UTC';
+
+    let interval = RANGES[range].interval;
+    if (!interval) {
+      const { rows } = await query(`SELECT GREATEST(now() - LEAST(
+          (SELECT min(created_at) FROM visitor_pageviews), (SELECT min(created_at) FROM chat_sessions),
+          (SELECT min(created_at) FROM inquiries), now() - interval '30 days'), interval '30 days')::text AS i`);
+      interval = rows[0].i;
+    }
+    const P = [interval, tz, bucket];
+    // $1 interval, $2 tz, $3 bucket. Current window: [now - $1, now]; previous: [now - 2*$1, now - $1].
+    const W = `created_at >= now() - $1::interval`;
+    const ACTIVE = `SELECT DISTINCT visitor_id FROM visitor_pageviews WHERE ${W}`;
+
+    const [series, totals, prev, sources, pages, landing, devices, browsers, oses, zones, heat, mix, funnel] = await Promise.all([
+      query(`WITH b AS (
+               SELECT generate_series(date_trunc($3, (now() - $1::interval) AT TIME ZONE $2), date_trunc($3, now() AT TIME ZONE $2), ('1 ' || $3)::interval) AS t)
+             SELECT b.t AS bucket,
+               (SELECT count(DISTINCT visitor_id) FROM visitor_pageviews p WHERE date_trunc($3, p.created_at AT TIME ZONE $2) = b.t)::int AS visitors,
+               (SELECT count(*) FROM visitor_pageviews p WHERE date_trunc($3, p.created_at AT TIME ZONE $2) = b.t)::int AS pageviews,
+               (SELECT count(*) FROM visitors v WHERE date_trunc($3, v.first_seen AT TIME ZONE $2) = b.t)::int AS new_visitors,
+               (SELECT count(*) FROM chat_sessions c WHERE date_trunc($3, c.created_at AT TIME ZONE $2) = b.t)::int AS chats,
+               (SELECT count(*) FROM inquiries i WHERE date_trunc($3, i.created_at AT TIME ZONE $2) = b.t)::int AS quotes
+             FROM b ORDER BY b.t`, P),
+      query(`SELECT
+               (SELECT count(DISTINCT visitor_id) FROM visitor_pageviews WHERE ${W})::int AS visitors,
+               (SELECT count(*) FROM visitors WHERE first_seen >= now() - $1::interval)::int AS new_visitors,
+               (SELECT count(*) FROM visitor_pageviews WHERE ${W})::int AS pageviews,
+               (SELECT count(*) FROM chat_sessions WHERE ${W})::int AS chats,
+               (SELECT count(*) FROM inquiries WHERE ${W})::int AS quotes`, [interval]),
+      query(`SELECT
+               (SELECT count(DISTINCT visitor_id) FROM visitor_pageviews WHERE created_at >= now() - 2 * $1::interval AND created_at < now() - $1::interval)::int AS visitors,
+               (SELECT count(*) FROM visitors WHERE first_seen >= now() - 2 * $1::interval AND first_seen < now() - $1::interval)::int AS new_visitors,
+               (SELECT count(*) FROM visitor_pageviews WHERE created_at >= now() - 2 * $1::interval AND created_at < now() - $1::interval)::int AS pageviews,
+               (SELECT count(*) FROM chat_sessions WHERE created_at >= now() - 2 * $1::interval AND created_at < now() - $1::interval)::int AS chats,
+               (SELECT count(*) FROM inquiries WHERE created_at >= now() - 2 * $1::interval AND created_at < now() - $1::interval)::int AS quotes`, [interval]),
+      query(`SELECT COALESCE(NULLIF(concat_ws(' / ', attribution->>'source', attribution->>'medium'), ''), '(direct)') AS label, count(*)::int AS value
+               FROM visitors WHERE id IN (${ACTIVE}) GROUP BY 1 ORDER BY 2 DESC LIMIT 8`, [interval]),
+      query(`SELECT path AS label, max(title) AS title, count(*)::int AS value, count(DISTINCT visitor_id)::int AS visitors
+               FROM visitor_pageviews WHERE ${W} GROUP BY path ORDER BY 3 DESC LIMIT 8`, [interval]),
+      query(`SELECT COALESCE(landing, '/') AS label, count(*)::int AS value FROM visitors
+               WHERE first_seen >= now() - $1::interval GROUP BY 1 ORDER BY 2 DESC LIMIT 8`, [interval]),
+      query(`SELECT COALESCE(device, 'desktop') AS label, count(*)::int AS value FROM visitors WHERE id IN (${ACTIVE}) GROUP BY 1 ORDER BY 2 DESC`, [interval]),
+      query(`SELECT COALESCE(browser, 'Other') AS label, count(*)::int AS value FROM visitors WHERE id IN (${ACTIVE}) GROUP BY 1 ORDER BY 2 DESC LIMIT 8`, [interval]),
+      query(`SELECT COALESCE(os, 'Other') AS label, count(*)::int AS value FROM visitors WHERE id IN (${ACTIVE}) GROUP BY 1 ORDER BY 2 DESC LIMIT 8`, [interval]),
+      query(`SELECT COALESCE(NULLIF(country, ''), replace(timezone, '_', ' '), 'Unknown') AS label, count(*)::int AS value
+               FROM visitors WHERE id IN (${ACTIVE}) GROUP BY 1 ORDER BY 2 DESC LIMIT 8`, [interval]),
+      query(`SELECT extract(isodow FROM created_at AT TIME ZONE $2)::int AS dow, extract(hour FROM created_at AT TIME ZONE $2)::int AS hour, count(*)::int AS value
+               FROM visitor_pageviews WHERE ${W} GROUP BY 1, 2`, [interval, tz]),
+      query(`SELECT count(*) FILTER (WHERE first_seen >= now() - $1::interval)::int AS new,
+                    count(*) FILTER (WHERE first_seen < now() - $1::interval)::int AS returning
+               FROM visitors WHERE id IN (${ACTIVE})`, [interval]),
+      query(`SELECT (SELECT count(DISTINCT visitor_id) FROM visitor_pageviews WHERE ${W})::int AS visitors,
+                    (SELECT count(DISTINCT visitor_id) FROM visitor_pageviews WHERE ${W} AND path <> COALESCE((SELECT landing FROM visitors v WHERE v.id = visitor_id), ''))::int AS explored,
+                    (SELECT count(DISTINCT visitor_id) FROM chat_sessions WHERE ${W} AND visitor_id IS NOT NULL)::int AS chats,
+                    (SELECT count(DISTINCT COALESCE(visitor_id, email)) FROM inquiries WHERE ${W})::int AS quotes`, [interval]),
+    ]);
+    const [engage, spread, pageTime, actions, buttons, sections, scrollDist, engageSeries] = await Promise.all([
+      query(`SELECT COALESCE(round(avg(t)), 0)::int AS avg_visitor_sec, COALESCE(round(percentile_cont(0.5) WITHIN GROUP (ORDER BY t)), 0)::int AS median_visitor_sec,
+                    (SELECT COALESCE(round(avg(duration_sec)), 0)::int FROM visitor_pageviews WHERE ${W}) AS avg_page_sec,
+                    (SELECT COALESCE(round(avg(max_scroll)), 0)::int FROM visitor_pageviews WHERE ${W}) AS avg_scroll,
+                    (SELECT count(*) FROM visitor_events WHERE ${W} AND event NOT IN ('scroll_depth', 'section_view'))::int AS actions
+               FROM (SELECT visitor_id, sum(duration_sec) AS t FROM visitor_pageviews WHERE ${W} GROUP BY 1) x`, [interval]),
+      query(`SELECT b AS label, count(*)::int AS value FROM (
+               SELECT CASE WHEN t < 10 THEN '0–10 s' WHEN t < 30 THEN '10–30 s' WHEN t < 60 THEN '30–60 s'
+                           WHEN t < 180 THEN '1–3 min' WHEN t < 600 THEN '3–10 min' ELSE '10 min +' END AS b,
+                      CASE WHEN t < 10 THEN 1 WHEN t < 30 THEN 2 WHEN t < 60 THEN 3 WHEN t < 180 THEN 4 WHEN t < 600 THEN 5 ELSE 6 END AS o
+                 FROM (SELECT visitor_id, sum(duration_sec) AS t FROM visitor_pageviews WHERE ${W} GROUP BY 1) x) y
+             GROUP BY b, o ORDER BY o`, [interval]),
+      query(`SELECT path AS label, max(title) AS title, round(avg(duration_sec))::int AS value, round(avg(max_scroll))::int AS scroll, count(*)::int AS views
+               FROM visitor_pageviews WHERE ${W} GROUP BY path HAVING count(*) > 0 ORDER BY count(*) DESC LIMIT 8`, [interval]),
+      query(`SELECT event AS label, count(*)::int AS value, count(DISTINCT visitor_id)::int AS visitors
+               FROM visitor_events WHERE ${W} AND event NOT IN ('scroll_depth', 'section_view') GROUP BY 1 ORDER BY 2 DESC LIMIT 12`, [interval]),
+      query(`SELECT COALESCE(params->>'cta_text', params->>'nav_item', params->>'faq_question', 'Unknown') AS label, max(event) AS event, count(*)::int AS value
+               FROM visitor_events WHERE ${W} AND event IN ('cta_click', 'nav_click', 'faq_open') GROUP BY 1 ORDER BY 3 DESC LIMIT 10`, [interval]),
+      query(`SELECT params->>'section_id' AS label, count(DISTINCT visitor_id)::int AS value
+               FROM visitor_events WHERE ${W} AND event = 'section_view' AND params ? 'section_id' GROUP BY 1 ORDER BY 2 DESC LIMIT 12`, [interval]),
+      query(`SELECT b AS label, count(*)::int AS value FROM (
+               SELECT CASE WHEN max_scroll < 25 THEN 'Under 25%' WHEN max_scroll < 50 THEN '25–49%' WHEN max_scroll < 75 THEN '50–74%'
+                           WHEN max_scroll < 90 THEN '75–89%' ELSE '90–100%' END AS b,
+                      CASE WHEN max_scroll < 25 THEN 1 WHEN max_scroll < 50 THEN 2 WHEN max_scroll < 75 THEN 3 WHEN max_scroll < 90 THEN 4 ELSE 5 END AS o
+                 FROM visitor_pageviews WHERE ${W}) y GROUP BY b, o ORDER BY o`, [interval]),
+      query(`WITH b AS (
+               SELECT generate_series(date_trunc($3, (now() - $1::interval) AT TIME ZONE $2), date_trunc($3, now() AT TIME ZONE $2), ('1 ' || $3)::interval) AS t)
+             SELECT b.t AS bucket,
+               COALESCE((SELECT round(sum(duration_sec)::numeric / NULLIF(count(DISTINCT visitor_id), 0))::int
+                           FROM visitor_pageviews p WHERE date_trunc($3, p.created_at AT TIME ZONE $2) = b.t), 0) AS avg_engaged,
+               (SELECT count(*) FROM visitor_events e WHERE date_trunc($3, e.created_at AT TIME ZONE $2) = b.t
+                   AND e.event NOT IN ('scroll_depth', 'section_view'))::int AS actions
+             FROM b ORDER BY b.t`, P),
+    ]);
+    res.json({
+      engagement: engage.rows[0], engagedSpread: spread.rows, pageTime: pageTime.rows, actions: actions.rows,
+      clicked: buttons.rows, sections: sections.rows, scrollDepth: scrollDist.rows, engageSeries: engageSeries.rows,
+      range, bucket, tz,
+      series: series.rows, totals: totals.rows[0], previous: prev.rows[0],
+      sources: sources.rows, pages: pages.rows, landing: landing.rows, devices: devices.rows,
+      browsers: browsers.rows, os: oses.rows, zones: zones.rows, heatmap: heat.rows,
+      mix: mix.rows[0], funnel: funnel.rows[0],
+    });
+  });
+
   // ---------- Visitor records ----------
   router.get('/admin/visitors', requireAgent, async (req, res) => {
     const q = String(req.query.q || '').trim().slice(0, 100);
-    const limit = Math.min(Number(req.query.limit) || 100, 500);
+    const limit = Math.min(Math.max(Number(req.query.limit) || 25, 1), 500);
     const offset = Math.max(Number(req.query.offset) || 0, 0);
     const params = [limit, offset];
     let where = '';
@@ -158,18 +282,22 @@ export function createRouter(io) {
   router.get('/admin/visitors/:id', requireAgent, async (req, res) => {
     const { rows } = await query('SELECT * FROM visitors WHERE id = $1', [req.params.id]);
     if (!rows[0]) return res.status(404).json({ error: 'Not found' });
-    const [{ rows: pageviews }, { rows: chats }] = await Promise.all([
-      query('SELECT path, title, ip, created_at FROM visitor_pageviews WHERE visitor_id = $1 ORDER BY id DESC LIMIT 1000', [req.params.id]),
+    const [{ rows: pageviews }, { rows: chats }, { rows: events }] = await Promise.all([
+      query('SELECT path, title, ip, duration_sec, max_scroll, created_at FROM visitor_pageviews WHERE visitor_id = $1 ORDER BY id DESC LIMIT 1000', [req.params.id]),
       query(`SELECT s.id, s.status, s.mode, s.visitor_name, s.visitor_email, s.last_message, s.created_at, s.updated_at,
                     (SELECT count(*)::int FROM chat_messages m WHERE m.session_id = s.id) AS messages
                FROM chat_sessions s WHERE s.visitor_id = $1 ORDER BY s.created_at DESC`, [req.params.id]),
+      query(`SELECT event, path, params, created_at FROM visitor_events WHERE visitor_id = $1 AND event <> 'scroll_depth'
+              ORDER BY id DESC LIMIT 1000`, [req.params.id]),
     ]);
-    res.json({ visitor: rows[0], pageviews, chats });
+    const { rows: quotes } = await query('SELECT id, name, email, app_type, status, created_at FROM inquiries WHERE visitor_id = $1 ORDER BY id DESC', [req.params.id]);
+    res.json({ visitor: rows[0], pageviews, chats, events, quotes });
   });
 
   router.delete('/admin/visitors/:id', requireAgent, async (req, res) => {
     const withChats = req.query.chats === '1';
     if (withChats) await query('DELETE FROM chat_sessions WHERE visitor_id = $1', [req.params.id]);
+    await query('UPDATE inquiries SET visitor_id = NULL WHERE visitor_id = $1', [req.params.id]);
     const { rowCount } = await query('DELETE FROM visitors WHERE id = $1', [req.params.id]);
     res.status(rowCount ? 204 : 404).end();
   });

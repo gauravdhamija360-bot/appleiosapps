@@ -35,7 +35,7 @@ export function attachChat(io) {
       );
       for (const r of rows) sessions.set(r.id, r);
     }
-    return list.map(({ userAgent, attribution, ...v }) => ({ ...v, ...(v.geo || {}), chat: sessions.get(v.chatSessionId) || null, inChat: Boolean(visitorSockets.get(v.chatSessionId)) }));
+    return list.map(({ userAgent, attribution, leaveTimer, pvId, pvBase, pvSeconds, ...v }) => ({ ...v, ...(v.geo || {}), chat: sessions.get(v.chatSessionId) || null, inChat: Boolean(visitorSockets.get(v.chatSessionId)) }));
   }
 
   let visitorsTimer = null;
@@ -324,6 +324,19 @@ export function attachChat(io) {
 
   /** Saves the visitor record and a page view (kept in the database until deleted in the console). */
   async function recordVisit(v, pagePath, title, isNewPage, chatSessionId) {
+    // After a server restart the visitor is new in memory but may still be on the same page load: continue that page view.
+    if (isNewPage && !v.pvId) {
+      const { rows: last } = await query(
+        `SELECT id, path, duration_sec FROM visitor_pageviews WHERE visitor_id = $1 AND created_at > now() - interval '30 minutes' ORDER BY id DESC LIMIT 1`,
+        [v.id],
+      );
+      if (last[0] && last[0].path === pagePath && (Number(v.engagedSeconds) || 0) >= last[0].duration_sec) {
+        v.pvId = last[0].id;
+        v.pvSeconds = last[0].duration_sec;
+        v.pvBase = 0;
+        isNewPage = false;
+      }
+    }
     await query(
       `INSERT INTO visitors (id, ip, country, country_code, region, city, postal, lat, lon, device, browser, os, screen, language,
                              timezone, user_agent, attribution, landing, page_views)
@@ -343,11 +356,28 @@ export function attachChat(io) {
         v.device, v.browser, v.os, v.screen, v.language, v.timezone, v.userAgent, v.attribution, v.landing, isNewPage ? 1 : 0],
     );
     if (isNewPage) {
-      await query('INSERT INTO visitor_pageviews (visitor_id, path, title, ip) VALUES ($1, $2, $3, $4)', [v.id, pagePath, title || null, v.ip]);
+      const { rows } = await query('INSERT INTO visitor_pageviews (visitor_id, path, title, ip) VALUES ($1, $2, $3, $4) RETURNING id', [v.id, pagePath, title || null, v.ip]);
+      v.pvId = rows[0].id;
+      v.pvSeconds = 0;
+      // Time already shown by the browser before this page view row existed (e.g. a tab returning from the background).
+      v.pvBase = Math.max(0, Number(v.engagedSeconds) || 0);
     }
+    await saveEngagement(v);
     if (chatSessionId) {
       await query('UPDATE chat_sessions SET visitor_id = $2, ip = COALESCE(ip, $3) WHERE id = $1 AND visitor_id IS DISTINCT FROM $2', [chatSessionId, v.id, v.ip]);
     }
+  }
+
+  /** Adds newly engaged seconds to the current page view and the visitor's total. */
+  async function saveEngagement(v) {
+    if (!v.pvId) return;
+    const secs = Math.max(0, Math.min((Number(v.engagedSeconds) || 0) - (v.pvBase || 0), 6 * 3600));
+    const delta = Math.max(0, secs - (v.pvSeconds || 0));
+    const scroll = Math.max(0, Math.min(Number(v.scroll) || 0, 100));
+    if (!delta && !scroll) return;
+    v.pvSeconds = Math.max(v.pvSeconds || 0, secs);
+    await query('UPDATE visitor_pageviews SET duration_sec = GREATEST(duration_sec, $2), max_scroll = GREATEST(max_scroll, $3) WHERE id = $1', [v.pvId, secs, scroll]);
+    if (delta) await query('UPDATE visitors SET engaged_sec = engaged_sec + $2 WHERE id = $1', [v.id, delta]);
   }
 
   router.post('/presence', presenceLimiter, async (req, res) => {
@@ -369,6 +399,7 @@ export function attachChat(io) {
       };
       visitors.set(id, v);
     }
+    clearTimeout(v.leaveTimer);
     const isNewPage = v.pagePath !== pagePath;
     if (isNewPage) v.pages = [...v.pages, pagePath].slice(-20);
     if (v.ip !== ip) { v.ip = ip; v.geo = lookupIp(ip); }
@@ -386,6 +417,8 @@ export function attachChat(io) {
       visible: b.visible !== false,
       lastSeen: now,
     });
+    v.engagedSeconds = Number(b.engagedSeconds) || 0;
+    v.scroll = Number(b.scroll) || 0;
     if (UUID_RE.test(b.chatSessionId || '')) v.chatSessionId = b.chatSessionId;
     const invite = invites.get(id) || null;
     if (invite) invites.delete(id);
@@ -394,10 +427,46 @@ export function attachChat(io) {
     recordVisit(v, pagePath, v.title, isNewPage, v.chatSessionId).catch((err) => console.error('[visitors] save failed', err.message));
   });
 
-  router.post('/presence/leave', presenceLimiter, (req, res) => {
+  router.post('/presence/leave', presenceLimiter, async (req, res) => {
     const id = String(req.body?.visitorId || '');
-    if (visitors.delete(id)) broadcastVisitors();
+    const v = visitors.get(id);
     res.status(204).end();
+    if (!v) return;
+    // Moving to another page also fires "leave": wait a moment so the journey continues if they're still here.
+    clearTimeout(v.leaveTimer);
+    v.leaveTimer = setTimeout(() => {
+      if (visitors.get(id) === v && Date.now() - v.lastSeen >= 7000) { visitors.delete(id); invites.delete(id); broadcastVisitors(); }
+    }, 8000);
+    v.engagedSeconds = Number(req.body?.engagedSeconds) || v.engagedSeconds;
+    v.scroll = Number(req.body?.scroll) || v.scroll;
+    saveEngagement(v).catch((err) => console.error('[visitors] engagement save failed', err.message));
+  });
+
+  // On-site actions (button clicks, sections viewed, FAQ opens, form steps…) sent in small batches by the browser.
+  const eventsLimiter = rateLimit({ windowMs: 60_000, limit: 60 });
+  const EVENT_RE = /^[a-z_]{2,40}$/;
+  router.post('/events', eventsLimiter, async (req, res) => {
+    const id = String(req.body?.visitorId || '');
+    const list = Array.isArray(req.body?.events) ? req.body.events.slice(0, 50) : [];
+    if (!VISITOR_RE.test(id) || !list.length) return res.status(400).json({ error: 'Invalid' });
+    if (parseUserAgent(req.get('user-agent')).bot) return res.status(204).end();
+    res.status(204).end();
+    try {
+      await query('INSERT INTO visitors (id, ip) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING', [id, clientIp(req.get('x-forwarded-for'), req.socket.remoteAddress)]);
+      for (const e of list) {
+        if (!EVENT_RE.test(String(e?.event || ''))) continue;
+        const params = {};
+        if (e.params && typeof e.params === 'object') {
+          for (const [k, val] of Object.entries(e.params).slice(0, 12)) {
+            if (/^[a-z_]{1,40}$/.test(k) && ['string', 'number', 'boolean'].includes(typeof val)) params[k] = typeof val === 'string' ? val.slice(0, 160) : val;
+          }
+        }
+        const at = Date.parse(e.at);
+        const when = Number.isFinite(at) && Math.abs(Date.now() - at) < 10 * 60_000 ? new Date(at) : new Date();
+        await query('INSERT INTO visitor_events (visitor_id, event, path, params, created_at) VALUES ($1, $2, $3, $4, $5)',
+          [id, e.event, clean(e.path, 200) || null, Object.keys(params).length ? params : null, when]);
+      }
+    } catch (err) { console.error('[visitors] events save failed', err.message); }
   });
 
   return router;

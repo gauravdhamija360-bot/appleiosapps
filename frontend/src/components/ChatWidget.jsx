@@ -1,19 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { MessageCircle, X, ArrowUp, Sparkles, UserRound } from 'lucide-react';
 import { brand } from '../data.js';
-import { track, getAttribution } from '../analytics.js';
+import { track, getAttribution, getVisitorId, pageEngagement } from '../analytics.js';
 
 const STORAGE_KEY = 'studio_chat_session';
-const VISITOR_KEY = 'studio_visitor_id';
 const HEARTBEAT_MS = 15000;
-
-function visitorId() {
-  try {
-    let id = localStorage.getItem(VISITOR_KEY);
-    if (!id) { id = crypto.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`; localStorage.setItem(VISITOR_KEY, id); }
-    return id;
-  } catch { return null; }
-}
+const visitorId = getVisitorId;
 const deviceType = () => (window.innerWidth < 768 ? 'mobile' : window.innerWidth < 1100 ? 'tablet' : 'desktop');
 const quickReplies = ['I need an e-commerce app', 'Add an AI chatbot to my app', 'Hire a dedicated iOS developer', 'How much does an app cost?'];
 
@@ -69,6 +61,8 @@ export default function ChatWidget() {
             visible: document.visibilityState === 'visible',
             attribution: getAttribution(),
             chatSessionId: localStorage.getItem(STORAGE_KEY),
+            engagedSeconds: pageEngagement().seconds,
+            scroll: pageEngagement().scroll,
           }),
         });
         const data = res.ok ? await res.json() : null;
@@ -80,7 +74,10 @@ export default function ChatWidget() {
     const pathWatch = setInterval(() => { if (window.location.pathname !== lastPath) beat(); }, 2000);
     const onVisible = () => { if (document.visibilityState === 'visible') beat(); };
     const onLeave = () => {
-      try { navigator.sendBeacon('/api/presence/leave', new Blob([JSON.stringify({ visitorId: id })], { type: 'application/json' })); } catch { /* ignore */ }
+      try {
+        const e = pageEngagement();
+        navigator.sendBeacon('/api/presence/leave', new Blob([JSON.stringify({ visitorId: id, engagedSeconds: e.seconds, scroll: e.scroll })], { type: 'application/json' }));
+      } catch { /* ignore */ }
     };
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('pagehide', onLeave);
