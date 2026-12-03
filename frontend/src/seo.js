@@ -54,6 +54,7 @@ export const pages = {
     description: 'Hire experienced Apple developers and Apple devs for iPhone, iPad and Mac apps. Dedicated Swift engineers or full teams, onboarded in days. Free quote within 24 hours.',
     badge: 'Hire Apple developers · Start in days',
     h1: ['Hire Apple developers', 'who ship great apps.'],
+    display: ['Hire', 'iOS developers', 'who ship.'],
     intro: 'Add senior Apple developers to your team in days, not months. Our Apple devs build native iPhone, iPad, Mac and Apple Watch apps in Swift and SwiftUI and work only on your product.',
     content: {
       eyebrow: 'Apple developers for hire',
@@ -133,6 +134,7 @@ export const pages = {
     description: 'Hire dedicated iOS developers for your iPhone and iPad app. Senior Swift and SwiftUI engineers, full teams or fixed-price MVPs. Weekly TestFlight builds. Free quote in 24h.',
     badge: 'Dedicated iOS developers · Weekly TestFlight builds',
     h1: ['iOS developers', 'dedicated to your app.'],
+    display: ['Hire', 'iOS developers', 'for your app.'],
     intro: 'Hire senior iOS developers who build, test and launch iPhone and iPad apps in Swift and SwiftUI. Work with one dedicated iOS developer or a complete team that runs your product end to end.',
     content: {
       eyebrow: 'iOS developers for hire',
@@ -213,6 +215,7 @@ pages['/ios-27-app-upgrade'] = {
   description: 'Update your iPhone, iPad or Mac app for iOS 27, the latest Xcode SDK and Apple silicon (A & M-series chips). Free compatibility audit.',
   badge: 'iOS 27 app upgrades · Free compatibility audit',
   h1: ['Upgrade your app', 'for iOS 27 & Apple silicon.'],
+  display: ['Get your app ready for', 'iOS 27.', ''],
   intro: 'Keep your app on the App Store and running at its best. We update existing iPhone, iPad and Mac apps to the latest Xcode and iOS 27 SDK, replace outdated code and optimise them for today’s A-series and M-series Apple silicon chips.',
   content: {
     eyebrow: 'iOS app modernisation',

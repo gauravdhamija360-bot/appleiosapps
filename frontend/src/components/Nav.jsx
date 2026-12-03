@@ -44,11 +44,11 @@ export default function Nav() {
       </nav>
       <div className="subnav">
         <div className="container">
-          <span className="subnav-title">iOS App Development</span>
+          <span className="subnav-title"><i className="hx-live" /> Independent iOS app studio</span>
           <div className="subnav-right">
             <a href="#apps">Overview</a>
             <a href="#hire">Pricing models</a>
-            <a href="#contact" className="btn btn-primary btn-sm">Get a quote</a>
+            <a href="#contact" className="btn hx-btn btn-sm">Get a free quote</a>
           </div>
         </div>
       </div>

@@ -4,9 +4,9 @@ import {
   LayoutGrid, ShoppingCart, MessagesSquare, BrainCircuit, TreePine, ChartColumn,
 } from 'lucide-react';
 import {
-  brand, platforms, appTypes, aiFeatures, engagements, process, techStack, highlights, faqs, upgrade,
+  brand, platforms, appTypes, aiFeatures, engagements, process, techStack, highlights, faqs, upgrade, upgradeOption,
 } from '../data.js';
-import { ShopPhone, ChatPhone, SocialPhone } from './PhoneMockups.jsx';
+import { ChatPhone } from './PhoneMockups.jsx';
 import { Logo } from './Nav.jsx';
 import { track } from '../analytics.js';
 import { pages, landingPaths } from '../seo.js';
@@ -35,27 +35,69 @@ export const UPGRADE_PATH = '/ios-27-app-upgrade';
 
 const openChat = () => window.dispatchEvent(new CustomEvent('open-chat'));
 
+/** Quick-start choices in the hero: one tap opens the quote form with the app type already chosen. */
+const heroStarts = [
+  ['🛍️', 'Shopping app', 'E-commerce & Shopping'],
+  ['💬', 'Social / chat app', 'Social Media & Communities'],
+  ['🤖', 'AI chatbot app', 'AI Chatbots & Assistants'],
+  ['💳', 'Fintech app', 'Fintech & Payments'],
+  ['🚀', 'Upgrade my app', upgradeOption],
+  ['✨', 'Something else', 'Something else'],
+];
+
+function startQuote(e, appType, source) {
+  e.preventDefault(); // the form scrolls itself into view
+  track('hero_quote_start', { app_type: appType || '(none)', start_source: source });
+  window.dispatchEvent(new CustomEvent('quote-prefill', { detail: { appType } }));
+}
+
 export function Hero({ page }) {
+  const display = page.display || ['Build your', 'iPhone app', 'with us.'];
   return (
-    <header className="hero" id="top">
-      <div className="container">
+    <header className="hx" id="top">
+      <div className="hx-bg" aria-hidden="true"><i className="b1" /><i className="b2" /><i className="b3" /><i className="grid" /></div>
+      <div className="container hx-inner">
         {/* Not wrapped in <Reveal>: the hero must be visible in the prerendered HTML (fast LCP, SEO). */}
-        <div className="hero-copy">
-          <span className="hero-badge"><span className="dot"><MessageCircle size={12} /></span> {page.badge}</span>
-          <h1 className="headline">{page.h1[0]}<br /><span className="gradient-text">{page.h1[1]}</span></h1>
-          <p className="subtitle">{page.intro}</p>
-          <div className="btn-row">
-            <a href="#contact" className="btn btn-primary">Tell us what you need</a>
-            <button className="btn btn-secondary" onClick={openChat}>Chat with us now</button>
+        <div className="hx-copy">
+          <span className="hx-badge"><i className="hx-live" /> {page.badge}</span>
+          <h1>
+            <span className="hx-display">{display[0]} <span className="hx-grad">{display[1]}</span> {display[2]}</span>
+            <span className="hx-kw">{page.h1[0]} {page.h1[1]}</span>
+          </h1>
+          <p className="hx-intro">{page.intro}</p>
+
+          <div className="hx-start">
+            <p className="hx-start-label">What do you want to build? <span>Tap one to start your free quote</span></p>
+            <div className="hx-chips">
+              {heroStarts.map(([emoji, label, value]) => (
+                <a key={label} href="#contact" className="hx-chip" onClick={(e) => startQuote(e, value, 'chip')}>
+                  <span aria-hidden="true">{emoji}</span> {label}
+                </a>
+              ))}
+            </div>
+            <div className="hx-ctas">
+              <a href="#contact" className="btn hx-btn" onClick={(e) => startQuote(e, '', 'button')}>Get my free quote <ArrowRight size={18} /></a>
+              <button className="btn hx-btn-ghost" onClick={openChat}><MessageCircle size={17} /> Chat with us now</button>
+            </div>
           </div>
+
+          <ul className="hx-trust">
+            <li><Check size={15} /> Reply within 24 hours</li>
+            <li><Check size={15} /> Free, no-obligation quote</li>
+            <li><Check size={15} /> NDA on request</li>
+            <li><Check size={15} /> You own 100% of the code</li>
+          </ul>
         </div>
-        <div className="hero-devices" aria-hidden="true">
-          <div className="hero-glow" />
-          <ShopPhone />
+
+        <div className="hx-visual" aria-hidden="true">
+          <div className="hx-ring" />
           <ChatPhone />
-          <SocialPhone />
+          <div className="hx-float f1"><span>✅</span><div><strong>Approved</strong><small>App Store review</small></div></div>
+          <div className="hx-float f2"><span>⚡</span><div><strong>Build ready</strong><small>Weekly TestFlight</small></div></div>
+          <div className="hx-float f3"><span>🤖</span><div><strong>AI assistant</strong><small>Built into your app</small></div></div>
         </div>
       </div>
+      <p className="hx-note container">Apple iOS Apps is an independent development studio, not affiliated with Apple Inc.</p>
     </header>
   );
 }

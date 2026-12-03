@@ -3,6 +3,7 @@ import { createRoot, hydrateRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import App from './App.jsx';
 import { initAnalytics } from './analytics.js';
+import '@fontsource-variable/plus-jakarta-sans/wght.css';
 import './styles.css';
 
 initAnalytics();

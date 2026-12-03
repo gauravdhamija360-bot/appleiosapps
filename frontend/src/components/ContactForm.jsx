@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Mail, Clock, MessageCircle, ShieldCheck, CheckCircle2, Send } from 'lucide-react';
 import { appTypeOptions, budgetOptions, timelineOptions, engagementOptions, brand } from '../data.js';
 import { Reveal } from './Sections.jsx';
@@ -22,6 +22,25 @@ export default function ContactForm() {
   const [serverError, setServerError] = useState('');
 
   const set = (k) => (e) => setValues({ ...values, [k]: e.target.value });
+  const [prefilled, setPrefilled] = useState(false);
+
+  // The hero's quick-start buttons choose the app type here, then bring the visitor to the form.
+  useEffect(() => {
+    const onPrefill = (e) => {
+      const appType = e.detail?.appType;
+      if (appType) { setValues((v) => ({ ...v, appType })); setErrors((x) => ({ ...x, appType: undefined })); setPrefilled(true); }
+      setState((st) => (st === 'done' ? 'idle' : st));
+      const form = document.getElementById('quote-form');
+      if (form) {
+        // Glide when the form is close; jump when it's far down a long page so the visitor isn't kept waiting.
+        const far = Math.abs(form.getBoundingClientRect().top) > 4000;
+        form.scrollIntoView({ behavior: far ? 'instant' : 'smooth', block: 'start' });
+      }
+      setTimeout(() => document.getElementById('f-name')?.focus({ preventScroll: true }), 700);
+    };
+    window.addEventListener('quote-prefill', onPrefill);
+    return () => window.removeEventListener('quote-prefill', onPrefill);
+  }, []);
   const startedRef = useRef(false);
   const onFormFocus = (e) => {
     if (startedRef.current) return;
@@ -110,7 +129,10 @@ export default function ContactForm() {
               <button className="btn btn-secondary" onClick={() => { startedRef.current = false; setState('idle'); }}>Send another message</button>
             </div>
           ) : (
-            <form onSubmit={submit} onFocus={onFormFocus} noValidate>
+            <form id="quote-form" onSubmit={submit} onFocus={onFormFocus} noValidate>
+              {prefilled && values.appType && (
+                <div className="form-prefill" role="status"><CheckCircle2 size={16} /> <span><strong>{values.appType}</strong> selected. Add your name, email and a line about your idea, and we'll send your free quote within 24 hours.</span></div>
+              )}
               <div className="form-grid">
                 {Field({ name: 'name', label: 'Full name *', children: <input id="f-name" autoComplete="name" value={values.name} onChange={set('name')} /> })}
                 {Field({ name: 'email', label: 'Email *', children: <input id="f-email" type="email" autoComplete="email" value={values.email} onChange={set('email')} /> })}
