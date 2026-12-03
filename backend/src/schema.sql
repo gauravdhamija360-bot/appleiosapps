@@ -57,3 +57,44 @@ CREATE INDEX IF NOT EXISTS chat_messages_session_idx ON chat_messages (session_i
 -- Where each lead came from (first-touch UTM / referrer), added for marketing analytics.
 ALTER TABLE inquiries     ADD COLUMN IF NOT EXISTS attribution JSONB;
 ALTER TABLE chat_sessions ADD COLUMN IF NOT EXISTS attribution JSONB;
+
+-- Visitor records: everyone who loads the site (from the browser's presence heartbeat). Kept until deleted in the console.
+CREATE TABLE IF NOT EXISTS visitors (
+  id            TEXT PRIMARY KEY,               -- random id stored in the visitor's browser
+  first_seen    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_seen     TIMESTAMPTZ NOT NULL DEFAULT now(),
+  visits        INTEGER NOT NULL DEFAULT 1,
+  page_views    INTEGER NOT NULL DEFAULT 0,
+  ip            TEXT,
+  country       TEXT,
+  country_code  TEXT,
+  region        TEXT,
+  city          TEXT,
+  postal        TEXT,
+  lat           DOUBLE PRECISION,
+  lon           DOUBLE PRECISION,
+  device        TEXT,
+  browser       TEXT,
+  os            TEXT,
+  screen        TEXT,
+  language      TEXT,
+  timezone      TEXT,
+  user_agent    TEXT,
+  attribution   JSONB,
+  landing       TEXT
+);
+CREATE INDEX IF NOT EXISTS visitors_last_seen_idx ON visitors (last_seen DESC);
+
+CREATE TABLE IF NOT EXISTS visitor_pageviews (
+  id          BIGSERIAL PRIMARY KEY,
+  visitor_id  TEXT NOT NULL REFERENCES visitors(id) ON DELETE CASCADE,
+  path        TEXT NOT NULL,
+  title       TEXT,
+  ip          TEXT,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS visitor_pageviews_visitor_idx ON visitor_pageviews (visitor_id, id);
+
+ALTER TABLE chat_sessions ADD COLUMN IF NOT EXISTS visitor_id TEXT;
+ALTER TABLE chat_sessions ADD COLUMN IF NOT EXISTS ip TEXT;
+CREATE INDEX IF NOT EXISTS chat_sessions_visitor_idx ON chat_sessions (visitor_id);

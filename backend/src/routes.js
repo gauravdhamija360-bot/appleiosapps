@@ -97,8 +97,12 @@ export function createRouter(io) {
   router.get('/admin/chats', requireAgent, async (req, res) => {
     const status = req.query.status === 'closed' ? 'closed' : 'open';
     const { rows } = await query(
-      `SELECT s.*, a.name AS agent_name FROM chat_sessions s
-       LEFT JOIN agents a ON a.id = s.agent_id
+      `SELECT s.*, a.name AS agent_name,
+              v.country, v.country_code, v.region, v.city, v.postal, v.device, v.browser, v.os, v.timezone,
+              COALESCE(s.ip, v.ip) AS ip
+         FROM chat_sessions s
+         LEFT JOIN agents a ON a.id = s.agent_id
+         LEFT JOIN visitors v ON v.id = s.visitor_id
        WHERE s.status = $1 ORDER BY s.updated_at DESC LIMIT 200`,
       [status],
     );
@@ -108,6 +112,66 @@ export function createRouter(io) {
   router.get('/admin/chats/:id/messages', requireAgent, async (req, res) => {
     const { rows } = await query('SELECT * FROM chat_messages WHERE session_id = $1 ORDER BY id', [req.params.id]);
     res.json(rows);
+  });
+
+  router.delete('/admin/chats/:id', requireAgent, async (req, res) => {
+    const { rowCount } = await query('DELETE FROM chat_sessions WHERE id = $1', [req.params.id]);
+    io.to('agents').emit('session:deleted', { id: req.params.id });
+    res.status(rowCount ? 204 : 404).end();
+  });
+
+  // ---------- Visitor records ----------
+  router.get('/admin/visitors', requireAgent, async (req, res) => {
+    const q = String(req.query.q || '').trim().slice(0, 100);
+    const limit = Math.min(Number(req.query.limit) || 100, 500);
+    const offset = Math.max(Number(req.query.offset) || 0, 0);
+    const params = [limit, offset];
+    let where = '';
+    if (q) {
+      params.push(`%${q}%`);
+      where = `WHERE v.ip ILIKE $3 OR v.city ILIKE $3 OR v.country ILIKE $3 OR v.region ILIKE $3 OR v.postal ILIKE $3
+               OR v.id ILIKE $3 OR v.timezone ILIKE $3 OR v.attribution::text ILIKE $3
+               OR EXISTS (SELECT 1 FROM chat_sessions c WHERE c.visitor_id = v.id AND (c.visitor_name ILIKE $3 OR c.visitor_email ILIKE $3))`;
+    }
+    const { rows } = await query(
+      `SELECT v.*, count(*) OVER()::int AS total,
+              (SELECT count(*)::int FROM chat_sessions c WHERE c.visitor_id = v.id) AS chats,
+              (SELECT c.visitor_name FROM chat_sessions c WHERE c.visitor_id = v.id AND c.visitor_name IS NOT NULL ORDER BY c.created_at DESC LIMIT 1) AS name,
+              (SELECT c.visitor_email FROM chat_sessions c WHERE c.visitor_id = v.id AND c.visitor_email IS NOT NULL ORDER BY c.created_at DESC LIMIT 1) AS email
+         FROM visitors v ${where}
+        ORDER BY v.last_seen DESC LIMIT $1 OFFSET $2`,
+      params,
+    );
+    res.json({ total: rows[0]?.total || 0, rows });
+  });
+
+  router.get('/admin/visitors/map', requireAgent, async (_req, res) => {
+    const { rows } = await query(
+      `SELECT round(lat::numeric, 2)::float AS lat, round(lon::numeric, 2)::float AS lon,
+              max(city) AS city, max(region) AS region, max(country) AS country, count(*)::int AS visitors
+         FROM visitors WHERE lat IS NOT NULL AND lon IS NOT NULL
+        GROUP BY 1, 2 ORDER BY visitors DESC LIMIT 2000`,
+    );
+    res.json(rows);
+  });
+
+  router.get('/admin/visitors/:id', requireAgent, async (req, res) => {
+    const { rows } = await query('SELECT * FROM visitors WHERE id = $1', [req.params.id]);
+    if (!rows[0]) return res.status(404).json({ error: 'Not found' });
+    const [{ rows: pageviews }, { rows: chats }] = await Promise.all([
+      query('SELECT path, title, ip, created_at FROM visitor_pageviews WHERE visitor_id = $1 ORDER BY id DESC LIMIT 1000', [req.params.id]),
+      query(`SELECT s.id, s.status, s.mode, s.visitor_name, s.visitor_email, s.last_message, s.created_at, s.updated_at,
+                    (SELECT count(*)::int FROM chat_messages m WHERE m.session_id = s.id) AS messages
+               FROM chat_sessions s WHERE s.visitor_id = $1 ORDER BY s.created_at DESC`, [req.params.id]),
+    ]);
+    res.json({ visitor: rows[0], pageviews, chats });
+  });
+
+  router.delete('/admin/visitors/:id', requireAgent, async (req, res) => {
+    const withChats = req.query.chats === '1';
+    if (withChats) await query('DELETE FROM chat_sessions WHERE visitor_id = $1', [req.params.id]);
+    const { rowCount } = await query('DELETE FROM visitors WHERE id = $1', [req.params.id]);
+    res.status(rowCount ? 204 : 404).end();
   });
 
   return router;

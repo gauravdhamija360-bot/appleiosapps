@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
-import { MessagesSquare, Inbox, LogOut, ArrowUp, UserPlus, XCircle, Bot, RefreshCw, Users, Smartphone, Monitor, Tablet, Send } from 'lucide-react';
+import { MessagesSquare, Inbox, LogOut, ArrowUp, UserPlus, XCircle, Bot, RefreshCw, Users, Smartphone, Monitor, Tablet, Send, MapPin, Search, Trash2, X } from 'lucide-react';
 import { Logo } from '../components/Nav.jsx';
 import { brand } from '../data.js';
 
@@ -21,6 +21,18 @@ const quickAsks = (name) => [
   'Could you share your email so we can send you a free quote?',
 ];
 
+/** Emoji flag from a 2-letter country code. */
+const flag = (cc) => (cc && /^[A-Z]{2}$/i.test(cc) ? String.fromCodePoint(...[...cc.toUpperCase()].map((c) => 127397 + c.charCodeAt(0))) : '');
+
+/** "Mumbai, Maharashtra, India 400001" — or the browser time zone when no location database is installed. */
+function place(x) {
+  if (!x) return '—';
+  const parts = [x.city, x.region, x.country].filter(Boolean);
+  if (parts.length) return `${flag(x.country_code)} ${parts.join(', ')}${x.postal ? ` ${x.postal}` : ''}`.trim();
+  return x.timezone ? `🕒 ${x.timezone.replace(/_/g, ' ')}` : '—';
+}
+const deviceLine = (x) => [x?.device, x?.browser, x?.os].filter(Boolean).join(' · ');
+
 const ago = (ms) => {
   const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
   if (s < 60) return `${s}s`;
@@ -35,7 +47,7 @@ async function api(path, token, options = {}) {
   });
   if (res.status === 401) throw Object.assign(new Error('Session expired'), { status: 401 });
   if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Request failed');
-  return res.json();
+  return res.status === 204 ? null : res.json();
 }
 
 const time = (d) => new Date(d).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -95,9 +107,10 @@ function Chats({ token, socket, focusId, agentName, onlineSessions }) {
   // Opened from the Live visitors tab.
   useEffect(() => {
     if (!focusId?.id) return;
-    setFilter('open');
+    const status = focusId.status === 'closed' ? 'closed' : 'open';
+    setFilter(status);
     setActiveId(focusId.id);
-    api('/admin/chats?status=open', token).then(setSessions);
+    api(`/admin/chats?status=${status}`, token).then(setSessions);
   }, [focusId, token]);
 
   useEffect(() => {
@@ -112,11 +125,13 @@ function Chats({ token, socket, focusId, agentName, onlineSessions }) {
     const onWaiting = () => {
       if (window.Notification?.permission === 'granted') new window.Notification('A visitor is asking for a human');
     };
+    const onDeleted = ({ id }) => setSessions((p) => p.filter((x) => x.id !== id));
+    socket.on('session:deleted', onDeleted);
     socket.on('session:update', onUpdate);
     socket.on('message', onMessage);
     socket.on('typing', onTyping);
     socket.on('session:waiting', onWaiting);
-    return () => { socket.off('session:update', onUpdate); socket.off('message', onMessage); socket.off('typing', onTyping); socket.off('session:waiting', onWaiting); };
+    return () => { socket.off('session:deleted', onDeleted); socket.off('session:update', onUpdate); socket.off('message', onMessage); socket.off('typing', onTyping); socket.off('session:waiting', onWaiting); };
   }, [socket, filter]);
 
   useEffect(() => {
@@ -168,11 +183,17 @@ function Chats({ token, socket, focusId, agentName, onlineSessions }) {
               <div>
                 <strong>{active.visitor_name || 'Anonymous visitor'}</strong>
                 <div style={{ fontSize: 13, color: 'var(--ink-2)' }}>{active.visitor_email || 'No email yet'} · started {time(active.created_at)} · source: {sourceLabel(active.attribution)}</div>
+                <div style={{ fontSize: 13, color: 'var(--ink-2)' }}><MapPin size={12} style={{ display: "inline", verticalAlign: -1 }} /> {place(active)}{active.ip && ` · IP ${active.ip}`}{deviceLine(active) && ` · ${deviceLine(active)}`}</div>
               </div>
               <span className="spacer" />
               {active.mode !== 'agent' && active.status === 'open' && <button className="btn btn-primary btn-sm" onClick={() => emit('agent:join')}><UserPlus size={14} /> Join chat</button>}
               {active.mode === 'agent' && <button className="btn btn-secondary btn-sm" onClick={() => emit('agent:handback')}><Bot size={14} /> Hand back to AI</button>}
               {active.status === 'open' && <button className="btn btn-sm" style={{ background: '#f2f2f7' }} onClick={() => emit('agent:close')}><XCircle size={14} /> Close</button>}
+              <button className="btn btn-sm" style={{ background: '#fff0f0', color: '#d70015' }} onClick={async () => {
+                if (!window.confirm('Delete this conversation permanently? This cannot be undone.')) return;
+                await api(`/admin/chats/${active.id}`, token, { method: 'DELETE' }).catch(() => {});
+                setSessions((p) => p.filter((x) => x.id !== active.id)); setActiveId(null);
+              }}><Trash2 size={14} /> Delete</button>
             </div>
             <div className="chat-body" ref={bodyRef}>
               {messages.map((m) => (
@@ -231,9 +252,9 @@ function Visitors({ socket, visitors, agentName, onOpenChat }) {
   return (
     <div className="table-wrap">
       <table className="visitors">
-        <thead><tr><th>Visitor</th><th>Viewing now</th><th>Pages</th><th>Source</th><th>Device</th><th>On site</th><th>Chat</th><th /></tr></thead>
+        <thead><tr><th>Visitor</th><th>Location</th><th>Viewing now</th><th>Pages</th><th>Source</th><th>Device</th><th>On site</th><th>Chat</th><th /></tr></thead>
         <tbody>
-          {visitors.length === 0 && <tr><td colSpan={8} className="empty" style={{ height: 160 }}>Nobody is on the website right now. Visitors appear here live.</td></tr>}
+          {visitors.length === 0 && <tr><td colSpan={9} className="empty" style={{ height: 160 }}>Nobody is on the website right now. Visitors appear here live.</td></tr>}
           {visitors.map((v) => (
             <tr key={v.id}>
               <td>
@@ -241,10 +262,11 @@ function Visitors({ socket, visitors, agentName, onOpenChat }) {
                 <strong>{v.chat?.visitor_name || v.chat?.visitor_email || `Visitor ${v.id.slice(0, 5)}`}</strong>
                 {v.chat?.visitor_email && v.chat?.visitor_name && <><br /><small>{v.chat.visitor_email}</small></>}
               </td>
+              <td>{place(v)}<br /><small>IP {v.ip || '—'}</small></td>
               <td><span className="page-title" title={v.title}>{v.title?.split(' | ')[0] || v.path}</span><small>{v.path}</small></td>
               <td>{v.pages.length}</td>
               <td>{v.source || '—'}</td>
-              <td><DeviceIcon d={v.device} /></td>
+              <td title={[v.screen, v.language].filter(Boolean).join(' · ')}><DeviceIcon d={v.device} /> <small>{[v.browser, v.os].filter(Boolean).join(' · ')}</small></td>
               <td style={{ whiteSpace: 'nowrap' }}>{ago(v.firstSeen)}</td>
               <td>{chatBadge(v)}</td>
               <td style={{ whiteSpace: 'nowrap' }}>
@@ -270,6 +292,149 @@ function Visitors({ socket, visitors, agentName, onOpenChat }) {
           ))}
         </tbody>
       </table>
+    </div>
+  );
+}
+
+/** World map of where visitors came from (needs the optional IP location database). Leaflet loads only in the console. */
+function VisitorMap({ token }) {
+  const ref = useRef(null);
+  const [points, setPoints] = useState(null);
+  useEffect(() => { api('/admin/visitors/map', token).then(setPoints).catch(() => setPoints([])); }, [token]);
+  useEffect(() => {
+    if (!points || !ref.current) return;
+    let map;
+    let cancelled = false;
+    Promise.all([import('leaflet'), import('leaflet/dist/leaflet.css')]).then(([{ default: L }]) => {
+      if (cancelled) return;
+      map = L.map(ref.current, { worldCopyJump: true, scrollWheelZoom: false }).setView([25, 10], 2);
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 12, attribution: '© OpenStreetMap contributors' }).addTo(map);
+      const max = Math.max(1, ...points.map((p) => p.visitors));
+      for (const p of points) {
+        L.circleMarker([p.lat, p.lon], { radius: 5 + 14 * Math.sqrt(p.visitors / max), color: '#0071e3', weight: 1, fillColor: '#0071e3', fillOpacity: 0.45 })
+          .bindTooltip(`${[p.city, p.region, p.country].filter(Boolean).join(', ')} — ${p.visitors} visitor${p.visitors === 1 ? '' : 's'}`)
+          .addTo(map);
+      }
+      if (points.length) map.fitBounds(points.map((p) => [p.lat, p.lon]), { maxZoom: 5, padding: [30, 30] });
+    });
+    return () => { cancelled = true; map?.remove(); };
+  }, [points]);
+  // Without the optional IP location database there are no coordinates, so the map stays hidden.
+  if (!points || points.length === 0) return null;
+  return (
+    <div className="visitor-map">
+      <div ref={ref} className="visitor-map-canvas" />
+    </div>
+  );
+}
+
+function VisitorDetail({ token, id, onClose, onDeleted, onOpenChat }) {
+  const [data, setData] = useState(null);
+  useEffect(() => { setData(null); api(`/admin/visitors/${id}`, token).then(setData); }, [id, token]);
+  const remove = async () => {
+    const withChats = data?.chats.length > 0 && window.confirm(`Also delete this visitor's ${data.chats.length} chat conversation(s)? Press Cancel to keep the chats.`);
+    if (!window.confirm('Delete this visitor record and page history permanently? This cannot be undone.')) return;
+    await api(`/admin/visitors/${id}${withChats ? '?chats=1' : ''}`, token, { method: 'DELETE' });
+    onDeleted(id);
+  };
+  const v = data?.visitor;
+  const row = (label, value) => value ? <><dt>{label}</dt><dd>{value}</dd></> : null;
+  return (
+    <div className="visitor-detail">
+      <div className="convo-head">
+        <strong>{v ? `Visitor ${v.id.slice(0, 8)}` : 'Loading…'}</strong>
+        <span className="spacer" />
+        <button className="btn btn-sm" style={{ background: '#fff0f0', color: '#d70015' }} onClick={remove} disabled={!v}><Trash2 size={14} /> Delete</button>
+        <button className="icon-btn" onClick={onClose} aria-label="Close"><X size={16} /></button>
+      </div>
+      {v && (
+        <div className="visitor-detail-body">
+          <dl>
+            {row('Location', place(v))}
+            {row('Coordinates', v.lat != null ? `${v.lat.toFixed(3)}, ${v.lon.toFixed(3)} (approx.)` : null)}
+            {row('IP address', v.ip)}
+            {row('Device', deviceLine(v))}
+            {row('Screen', v.screen)}
+            {row('Language', v.language)}
+            {row('Time zone', v.timezone)}
+            {row('Source', sourceLabel(v.attribution))}
+            {row('Referrer', v.attribution?.referrer)}
+            {row('Landing page', v.landing)}
+            {row('First seen', time(v.first_seen))}
+            {row('Last seen', time(v.last_seen))}
+            {row('Visits', String(v.visits))}
+            {row('Page views', String(v.page_views))}
+            {row('Browser', v.user_agent)}
+          </dl>
+          <h4>Chats ({data.chats.length})</h4>
+          {data.chats.length === 0 && <p className="muted">No chats.</p>}
+          {data.chats.map((c) => (
+            <div key={c.id} className="detail-chat">
+              <div><strong>{c.visitor_name || c.visitor_email || 'Chat'}</strong> <small>{time(c.created_at)} · {c.messages} messages · {c.status}</small><br /><small>{c.last_message}</small></div>
+              <button className="btn btn-secondary btn-sm" onClick={() => onOpenChat(c.id, c.status)}>Open</button>
+            </div>
+          ))}
+          <h4>Pages viewed ({data.pageviews.length})</h4>
+          <ol className="pv-list">
+            {data.pageviews.map((p, i) => <li key={i}><span>{p.title?.split(' | ')[0] || p.path}</span><small>{p.path} · {time(p.created_at)}</small></li>)}
+          </ol>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Records({ token, onOpenChat }) {
+  const [q, setQ] = useState('');
+  const [data, setData] = useState({ total: 0, rows: [] });
+  const [page, setPage] = useState(0);
+  const [selected, setSelected] = useState(null);
+  const PAGE = 100;
+  const load = useCallback(() => api(`/admin/visitors?limit=${PAGE}&offset=${page * PAGE}&q=${encodeURIComponent(q)}`, token).then(setData), [token, page, q]);
+  useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t); }, [load]);
+
+  return (
+    <div style={{ display: 'grid', gap: 14 }}>
+      <VisitorMap token={token} />
+      <div className="records">
+        <div className="records-list table-wrap">
+          <div className="records-tools">
+            <Search size={15} />
+            <input placeholder="Search IP, city, country, source, name or email…" value={q} onChange={(e) => { setQ(e.target.value); setPage(0); }} />
+            <small>{data.total} visitors</small>
+          </div>
+          <table className="visitors">
+            <thead><tr><th>Last seen</th><th>Visitor</th><th>Location</th><th>IP</th><th>Device</th><th>Source</th><th>Visits</th><th>Pages</th><th>Chats</th></tr></thead>
+            <tbody>
+              {data.rows.length === 0 && <tr><td colSpan={9} className="empty" style={{ height: 140 }}>No visitor records yet.</td></tr>}
+              {data.rows.map((v) => (
+                <tr key={v.id} className={`clickable${selected === v.id ? ' selected' : ''}`} onClick={() => setSelected(v.id)}>
+                  <td style={{ whiteSpace: 'nowrap' }}>{time(v.last_seen)}</td>
+                  <td><strong>{v.name || v.email || `Visitor ${v.id.slice(0, 5)}`}</strong>{v.name && v.email && <><br /><small>{v.email}</small></>}</td>
+                  <td>{place(v)}</td>
+                  <td><small>{v.ip || '—'}</small></td>
+                  <td><DeviceIcon d={v.device} /> <small>{[v.browser, v.os].filter(Boolean).join(' · ')}</small></td>
+                  <td>{sourceLabel(v.attribution)}</td>
+                  <td>{v.visits}</td>
+                  <td>{v.page_views}</td>
+                  <td>{v.chats || ''}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {data.total > PAGE && (
+            <div className="records-tools" style={{ justifyContent: 'center' }}>
+              <button className="chip" disabled={page === 0} onClick={() => setPage(page - 1)}>← Newer</button>
+              <small>Page {page + 1} of {Math.ceil(data.total / PAGE)}</small>
+              <button className="chip" disabled={(page + 1) * PAGE >= data.total} onClick={() => setPage(page + 1)}>Older →</button>
+            </div>
+          )}
+        </div>
+        {selected && (
+          <VisitorDetail token={token} id={selected} onClose={() => setSelected(null)} onOpenChat={onOpenChat}
+            onDeleted={(id) => { setSelected(null); setData((d) => ({ total: d.total - 1, rows: d.rows.filter((r) => r.id !== id) })); }} />
+        )}
+      </div>
     </div>
   );
 }
@@ -323,7 +488,7 @@ export default function Admin() {
   const [visitors, setVisitors] = useState([]);
   const [focusChat, setFocusChat] = useState(null);
   const agentName = token ? agentNameFrom(token) : '';
-  const openChat = (id) => { setFocusChat({ id, at: Date.now() }); setTab('chats'); };
+  const openChat = (id, status = 'open') => { setFocusChat({ id, status, at: Date.now() }); setTab('chats'); };
   const toggleAvailable = () => {
     const next = !available;
     setAvailable(next);
@@ -368,6 +533,9 @@ export default function Admin() {
           <button className={tab === 'visitors' ? 'active' : ''} onClick={() => setTab('visitors')}>
             <Users size={15} /> Live visitors {visitors.length > 0 && <span className="count" style={{ background: '#34c759' }}>{visitors.length}</span>}
           </button>
+          <button className={tab === 'records' ? 'active' : ''} onClick={() => setTab('records')}>
+            <MapPin size={15} /> Visitor records
+          </button>
           <button className={tab === 'inquiries' ? 'active' : ''} onClick={() => setTab('inquiries')}>
             <Inbox size={15} /> Quote requests {stats?.new_inquiries > 0 && <span className="count">{stats.new_inquiries}</span>}
           </button>
@@ -388,6 +556,7 @@ export default function Admin() {
         </div>
         {tab === 'chats' && <Chats token={token} socket={socket} focusId={focusChat} agentName={agentName} onlineSessions={new Set(visitors.filter((v) => v.inChat).map((v) => v.chatSessionId))} />}
         {tab === 'visitors' && <Visitors socket={socket} visitors={visitors} agentName={agentName} onOpenChat={openChat} />}
+        {tab === 'records' && <Records token={token} onOpenChat={openChat} />}
         {tab === 'inquiries' && <Inquiries token={token} socket={socket} />}
       </main>
     </div>

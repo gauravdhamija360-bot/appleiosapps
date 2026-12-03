@@ -63,6 +63,9 @@ export default function ChatWidget() {
             path: window.location.pathname + window.location.hash,
             title: document.title,
             device: deviceType(),
+            screen: `${window.screen?.width || 0}x${window.screen?.height || 0}`,
+            language: navigator.language,
+            timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
             visible: document.visibilityState === 'visible',
             attribution: getAttribution(),
             chatSessionId: localStorage.getItem(STORAGE_KEY),
@@ -115,7 +118,7 @@ export default function ChatWidget() {
     function wire(socket) {
       const join = () => {
         setConnected(true);
-        socket.emit('visitor:start', { sessionId: localStorage.getItem(STORAGE_KEY), ...details, attribution: getAttribution() }, (res) => {
+        socket.emit('visitor:start', { sessionId: localStorage.getItem(STORAGE_KEY), ...details, attribution: getAttribution(), visitorId: visitorId() }, (res) => {
           if (res?.error) return;
           localStorage.setItem(STORAGE_KEY, res.sessionId);
           setMessages(res.messages);

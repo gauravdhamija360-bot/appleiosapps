@@ -4,6 +4,7 @@ import { generateBotReply } from './bot.js';
 import { cleanAttribution } from './attribution.js';
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
+import { clientIp, parseUserAgent, lookupIp } from './visitorinfo.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const room = (id) => `session:${id}`;
@@ -34,7 +35,7 @@ export function attachChat(io) {
       );
       for (const r of rows) sessions.set(r.id, r);
     }
-    return list.map((v) => ({ ...v, chat: sessions.get(v.chatSessionId) || null, inChat: Boolean(visitorSockets.get(v.chatSessionId)) }));
+    return list.map(({ userAgent, attribution, ...v }) => ({ ...v, ...(v.geo || {}), chat: sessions.get(v.chatSessionId) || null, inChat: Boolean(visitorSockets.get(v.chatSessionId)) }));
   }
 
   let visitorsTimer = null;
@@ -55,7 +56,11 @@ export function attachChat(io) {
 
   async function getSession(id) {
     const { rows } = await query(
-      `SELECT s.*, a.name AS agent_name FROM chat_sessions s LEFT JOIN agents a ON a.id = s.agent_id WHERE s.id = $1`,
+      `SELECT s.*, a.name AS agent_name,
+              v.country, v.country_code, v.region, v.city, v.postal, v.device, v.browser, v.os, v.timezone,
+              COALESCE(s.ip, v.ip) AS ip
+         FROM chat_sessions s LEFT JOIN agents a ON a.id = s.agent_id LEFT JOIN visitors v ON v.id = s.visitor_id
+        WHERE s.id = $1`,
       [id],
     );
     return rows[0] || null;
@@ -149,8 +154,8 @@ export function attachChat(io) {
         let session = v.chatSessionId ? await getSession(v.chatSessionId) : null;
         if (!session) {
           const { rows } = await query(
-            `INSERT INTO chat_sessions (mode, agent_id, attribution) VALUES ('agent', $1, $2) RETURNING id`,
-            [agent.sub, v.attribution || null],
+            `INSERT INTO chat_sessions (mode, agent_id, attribution, visitor_id, ip) VALUES ('agent', $1, $2, $3, $4) RETURNING id`,
+            [agent.sub, v.attribution || null, v.id, v.ip || null],
           );
           session = await getSession(rows[0].id);
           v.chatSessionId = session.id;
@@ -229,12 +234,14 @@ export function attachChat(io) {
     let sessionId = null;
     let lastMessageAt = 0;
 
-    on('visitor:start', async ({ sessionId: requested, name, email, attribution }, ack) => {
+    const socketIp = clientIp(socket.handshake.headers['x-forwarded-for'], socket.handshake.address);
+    on('visitor:start', async ({ sessionId: requested, name, email, attribution, visitorId: vid }, ack) => {
       let session = UUID_RE.test(requested || '') ? await getSession(requested) : null;
+      const visitorRef = /^[0-9a-z-]{8,40}$/i.test(vid || '') ? vid : null;
       if (!session) {
         const { rows } = await query(
-          'INSERT INTO chat_sessions (visitor_name, visitor_email, attribution) VALUES ($1, $2, $3) RETURNING id',
-          [clean(name, 120) || null, clean(email, 200) || null, cleanAttribution(attribution)],
+          'INSERT INTO chat_sessions (visitor_name, visitor_email, attribution, visitor_id, ip) VALUES ($1, $2, $3, $4, $5) RETURNING id',
+          [clean(name, 120) || null, clean(email, 200) || null, cleanAttribution(attribution), visitorRef, socketIp || null],
         );
         session = await getSession(rows[0].id);
         await addMessage(
@@ -315,26 +322,67 @@ export function attachChat(io) {
   const presenceLimiter = rateLimit({ windowMs: 60_000, limit: 120 });
   const VISITOR_RE = /^[0-9a-z-]{8,40}$/i;
 
-  router.post('/presence', presenceLimiter, (req, res) => {
+  /** Saves the visitor record and a page view (kept in the database until deleted in the console). */
+  async function recordVisit(v, pagePath, title, isNewPage, chatSessionId) {
+    await query(
+      `INSERT INTO visitors (id, ip, country, country_code, region, city, postal, lat, lon, device, browser, os, screen, language,
+                             timezone, user_agent, attribution, landing, page_views)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18, $19)
+       ON CONFLICT (id) DO UPDATE SET
+         visits = visitors.visits + CASE WHEN visitors.last_seen < now() - interval '30 minutes' THEN 1 ELSE 0 END,
+         last_seen = now(),
+         page_views = visitors.page_views + $19,
+         ip = EXCLUDED.ip,
+         country = COALESCE(EXCLUDED.country, visitors.country), country_code = COALESCE(EXCLUDED.country_code, visitors.country_code),
+         region = COALESCE(EXCLUDED.region, visitors.region), city = COALESCE(EXCLUDED.city, visitors.city),
+         postal = COALESCE(EXCLUDED.postal, visitors.postal), lat = COALESCE(EXCLUDED.lat, visitors.lat), lon = COALESCE(EXCLUDED.lon, visitors.lon),
+         device = EXCLUDED.device, browser = EXCLUDED.browser, os = EXCLUDED.os, screen = EXCLUDED.screen,
+         language = EXCLUDED.language, timezone = EXCLUDED.timezone, user_agent = EXCLUDED.user_agent,
+         attribution = COALESCE(visitors.attribution, EXCLUDED.attribution)`,
+      [v.id, v.ip, v.geo?.country, v.geo?.country_code, v.geo?.region, v.geo?.city, v.geo?.postal, v.geo?.lat, v.geo?.lon,
+        v.device, v.browser, v.os, v.screen, v.language, v.timezone, v.userAgent, v.attribution, v.landing, isNewPage ? 1 : 0],
+    );
+    if (isNewPage) {
+      await query('INSERT INTO visitor_pageviews (visitor_id, path, title, ip) VALUES ($1, $2, $3, $4)', [v.id, pagePath, title || null, v.ip]);
+    }
+    if (chatSessionId) {
+      await query('UPDATE chat_sessions SET visitor_id = $2, ip = COALESCE(ip, $3) WHERE id = $1 AND visitor_id IS DISTINCT FROM $2', [chatSessionId, v.id, v.ip]);
+    }
+  }
+
+  router.post('/presence', presenceLimiter, async (req, res) => {
     const b = req.body || {};
     const id = String(b.visitorId || '');
     if (!VISITOR_RE.test(id)) return res.status(400).json({ error: 'Invalid visitor' });
+    const ua = parseUserAgent(req.get('user-agent'));
+    if (ua.bot) return res.json({ invite: null });
     const now = Date.now();
     const path = clean(b.path, 200) || '/';
+    const pagePath = path.split('#')[0] || '/';
+    const ip = clientIp(req.get('x-forwarded-for'), req.socket.remoteAddress);
     let v = visitors.get(id);
     if (!v) {
       const a = cleanAttribution(b.attribution);
       v = {
-        id, firstSeen: now, pages: [], attribution: a,
+        id, firstSeen: now, pages: [], attribution: a, landing: pagePath,
         source: a ? [a.source, a.medium].filter(Boolean).join(' / ') + (a.campaign ? ` · ${a.campaign}` : '') : '(direct)',
       };
       visitors.set(id, v);
     }
-    if (v.path !== path) v.pages = [...v.pages, path].slice(-20);
+    const isNewPage = v.pagePath !== pagePath;
+    if (isNewPage) v.pages = [...v.pages, pagePath].slice(-20);
+    if (v.ip !== ip) { v.ip = ip; v.geo = lookupIp(ip); }
     Object.assign(v, {
       path,
+      pagePath,
       title: clean(b.title, 160),
-      device: b.device === 'mobile' || b.device === 'tablet' ? b.device : 'desktop',
+      device: ['mobile', 'tablet', 'desktop'].includes(b.device) ? b.device : ua.device,
+      browser: ua.browser,
+      os: ua.os,
+      screen: clean(b.screen, 20) || null,
+      language: clean(b.language, 20) || null,
+      timezone: clean(b.timezone, 60) || null,
+      userAgent: clean(req.get('user-agent'), 400),
       visible: b.visible !== false,
       lastSeen: now,
     });
@@ -343,6 +391,7 @@ export function attachChat(io) {
     if (invite) invites.delete(id);
     broadcastVisitors();
     res.json({ invite });
+    recordVisit(v, pagePath, v.title, isNewPage, v.chatSessionId).catch((err) => console.error('[visitors] save failed', err.message));
   });
 
   router.post('/presence/leave', presenceLimiter, (req, res) => {
