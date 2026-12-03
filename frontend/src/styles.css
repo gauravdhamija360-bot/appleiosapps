@@ -336,7 +336,7 @@ button, input, select, textarea { font: inherit; letter-spacing: inherit; }
 .admin-bar .spacer { flex: 1; }
 .count { background: #ff3b30; color: #fff; border-radius: 10px; font-size: 11px; padding: 1px 6px; font-weight: 700; }
 .admin-main { padding: 22px; }
-.admin-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 18px; }
+.admin-stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px; margin-bottom: 18px; }
 .admin-stat { background: #fff; border-radius: 16px; padding: 16px 18px; }
 .admin-stat span { color: var(--ink-2); font-size: 13px; }
 .admin-stat strong { display: block; font-size: 30px; letter-spacing: -0.02em; }
@@ -471,3 +471,35 @@ td select { border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px;
   .hero { padding-top: 56px; }
   .hero-badge { font-size: 12px; }
 }
+
+/* ---------- Team-started chat invite (visitor side) ---------- */
+.chat-invite {
+  position: fixed; right: 24px; bottom: 96px; z-index: 99; width: min(320px, calc(100vw - 32px)); background: #fff; border-radius: 20px;
+  padding: 16px 16px 14px; box-shadow: 0 20px 60px rgba(0,0,0,0.22), 0 0 0 1px rgba(0,0,0,0.05); cursor: pointer; animation: pop 0.4s ease;
+}
+.chat-invite .icon-btn { position: absolute; top: 10px; right: 10px; }
+.chat-invite-who { display: flex; gap: 10px; align-items: center; }
+.chat-invite-who .chat-avatar { width: 34px; height: 34px; }
+.chat-invite-who strong { display: block; font-size: 14px; }
+.chat-invite-who small { color: #1b7a35; font-size: 12px; display: flex; align-items: center; gap: 5px; }
+.chat-invite p { margin: 10px 0 12px; font-size: 14px; line-height: 1.4; color: var(--ink); }
+.chat-invite-reply { display: inline-block; background: var(--blue); color: #fff; border-radius: 980px; padding: 6px 16px; font-size: 13px; font-weight: 600; }
+@media (max-width: 520px) { .chat-invite { right: 16px; bottom: 88px; } }
+
+/* ---------- Console: live visitors, availability, quick questions ---------- */
+.avail { display: inline-flex; align-items: center; gap: 8px; border: 0; border-radius: 980px; padding: 6px 14px 6px 10px; font-size: 13px; font-weight: 600; cursor: pointer; }
+.avail.on { background: #dcf8e3; color: #1b7a35; }
+.avail.off { background: #f2f2f7; color: var(--ink-2); }
+.avail i { width: 9px; height: 9px; border-radius: 50%; background: currentColor; }
+.avail.on i { box-shadow: 0 0 0 3px rgba(52,199,89,0.25); }
+.visitors td { vertical-align: middle; }
+.visitors .live { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #34c759; margin-right: 6px; }
+.visitors .idle { background: #c7c7cc; }
+.visitors .page-title { display: block; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.visitors small { color: var(--ink-3); }
+.invite-box { display: grid; gap: 8px; margin-top: 8px; min-width: 280px; }
+.invite-box textarea { font: inherit; font-size: 13px; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; resize: vertical; }
+.quick-asks { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 14px 0; }
+.quick-asks button { border: 1px solid #d2d2d7; background: #fff; border-radius: 980px; padding: 4px 10px; font-size: 12px; cursor: pointer; color: var(--ink-2); }
+.quick-asks button:hover { border-color: var(--blue); color: var(--blue); }
+.online-tag { font-size: 11px; color: #1b7a35; font-weight: 600; }

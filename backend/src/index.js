@@ -18,6 +18,7 @@ app.use(helmet());
 app.use(cors({ origin: config.corsOrigin }));
 app.use(express.json({ limit: '100kb' }));
 app.use('/api', createRouter(io));
+app.use('/api', attachChat(io));
 
 // Express 5 forwards async errors here.
 app.use((err, _req, res, _next) => {
@@ -25,7 +26,6 @@ app.use((err, _req, res, _next) => {
   res.status(500).json({ error: 'Internal server error' });
 });
 
-attachChat(io);
 
 await initDatabase();
 server.listen(config.port, () => {

@@ -2,15 +2,56 @@ import { query } from './db.js';
 import { verifyAgentToken } from './auth.js';
 import { generateBotReply } from './bot.js';
 import { cleanAttribution } from './attribution.js';
+import { Router } from 'express';
+import rateLimit from 'express-rate-limit';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const room = (id) => `session:${id}`;
 const clean = (value, max) => String(value ?? '').trim().slice(0, max);
 
-export function attachChat(io) {
-  const onlineAgents = new Map(); // socket.id -> agent
+const VISITOR_TTL_MS = 45_000; // a visitor drops off the live list this long after their last heartbeat
 
-  const broadcastPresence = () => io.emit('presence', { agentsOnline: onlineAgents.size });
+/** Attaches live chat to socket.io and returns an Express router for visitor presence. */
+export function attachChat(io) {
+  const onlineAgents = new Map(); // socket.id -> { agent, available }
+  // Live visitors, kept in memory only (anonymous random id from the browser, never written to the database).
+  const visitors = new Map(); // visitorId -> { id, path, title, pages, device, source, firstSeen, lastSeen, chatSessionId }
+  const invites = new Map(); // visitorId -> { sessionId, agentName, body }
+  const visitorSockets = new Map(); // chat session id -> number of connected visitor sockets
+
+  const availableAgents = () => [...onlineAgents.values()].filter((a) => a.available).length;
+  const broadcastPresence = () => io.emit('presence', { agentsOnline: availableAgents() });
+
+  async function visitorList() {
+    const list = [...visitors.values()].sort((a, b) => b.lastSeen - a.lastSeen);
+    const ids = list.map((v) => v.chatSessionId).filter(Boolean);
+    const sessions = new Map();
+    if (ids.length) {
+      const { rows } = await query(
+        `SELECT s.id, s.mode, s.status, s.visitor_name, s.visitor_email, a.name AS agent_name
+           FROM chat_sessions s LEFT JOIN agents a ON a.id = s.agent_id WHERE s.id = ANY($1::uuid[])`,
+        [ids],
+      );
+      for (const r of rows) sessions.set(r.id, r);
+    }
+    return list.map((v) => ({ ...v, chat: sessions.get(v.chatSessionId) || null, inChat: Boolean(visitorSockets.get(v.chatSessionId)) }));
+  }
+
+  let visitorsTimer = null;
+  const broadcastVisitors = () => {
+    if (visitorsTimer) return;
+    visitorsTimer = setTimeout(async () => {
+      visitorsTimer = null;
+      try { io.to('agents').emit('visitors', await visitorList()); } catch (err) { console.error('[chat] visitors', err); }
+    }, 1000);
+  };
+
+  setInterval(() => {
+    const cutoff = Date.now() - VISITOR_TTL_MS;
+    let changed = false;
+    for (const [id, v] of visitors) if (v.lastSeen < cutoff) { visitors.delete(id); invites.delete(id); changed = true; }
+    if (changed) broadcastVisitors();
+  }, 10_000).unref();
 
   async function getSession(id) {
     const { rows } = await query(
@@ -87,8 +128,42 @@ export function attachChat(io) {
     if (agent) {
       // ---------------- Agent sockets ----------------
       socket.join('agents');
-      onlineAgents.set(socket.id, agent);
+      onlineAgents.set(socket.id, { agent, available: socket.handshake.auth?.available !== false });
       broadcastPresence();
+
+      on('agent:availability', ({ available }, ack) => {
+        const entry = onlineAgents.get(socket.id);
+        if (entry) entry.available = Boolean(available);
+        broadcastPresence();
+        ack({ ok: true, agentsOnline: availableAgents() });
+      });
+
+      on('agent:visitors', async (_p, ack) => ack({ visitors: await visitorList() }));
+
+      // Start (or join) a chat with someone browsing the site, as a human.
+      on('agent:invite', async ({ visitorId, body }, ack) => {
+        const text = clean(body, 4000);
+        const v = visitors.get(String(visitorId));
+        if (!v) return ack({ error: 'This visitor has left the site.' });
+        if (!text) return ack({ error: 'Write a message first.' });
+        let session = v.chatSessionId ? await getSession(v.chatSessionId) : null;
+        if (!session) {
+          const { rows } = await query(
+            `INSERT INTO chat_sessions (mode, agent_id, attribution) VALUES ('agent', $1, $2) RETURNING id`,
+            [agent.sub, v.attribution || null],
+          );
+          session = await getSession(rows[0].id);
+          v.chatSessionId = session.id;
+          await addMessage(session.id, 'system', `${agent.name} from our team has joined. You're now chatting with a real person.`);
+        } else {
+          if (session.status === 'closed') await query(`UPDATE chat_sessions SET status = 'open' WHERE id = $1`, [session.id]);
+          await joinSession(session.id);
+        }
+        await addMessage(session.id, 'agent', text, agent.name);
+        invites.set(v.id, { sessionId: session.id, agentName: agent.name, body: text });
+        broadcastVisitors();
+        ack({ ok: true, sessionId: session.id });
+      });
 
       on('agent:watch', async ({ sessionId }, ack) => {
         if (!UUID_RE.test(sessionId)) return ack({ error: 'Invalid session' });
@@ -107,7 +182,7 @@ export function attachChat(io) {
             sessionId,
             agent.sub,
           ]);
-          await addMessage(sessionId, 'system', `${agent.name} joined the chat`);
+          await addMessage(sessionId, 'system', `${agent.name} from our team has joined. You're now chatting with a real person.`);
         }
         return getSession(sessionId);
       };
@@ -171,8 +246,13 @@ export function attachChat(io) {
         await query(`UPDATE chat_sessions SET status = 'open', mode = 'bot', agent_id = NULL WHERE id = $1`, [session.id]);
         session = await pushSessionUpdate(session.id);
       }
+      if (sessionId !== session.id) {
+        if (sessionId) { socket.leave(room(sessionId)); visitorSockets.set(sessionId, Math.max(0, (visitorSockets.get(sessionId) || 1) - 1)); }
+        visitorSockets.set(session.id, (visitorSockets.get(session.id) || 0) + 1);
+      }
       sessionId = session.id;
       socket.join(room(sessionId));
+      broadcastVisitors();
       const { rows: messages } = await query('SELECT * FROM chat_messages WHERE session_id = $1 ORDER BY id', [sessionId]);
       ack({
         sessionId,
@@ -222,5 +302,54 @@ export function attachChat(io) {
     on('visitor:typing', ({ typing }) => {
       if (sessionId) io.to('agents').emit('typing', { sessionId, from: 'visitor', typing: Boolean(typing) });
     });
+
+    socket.on('disconnect', () => {
+      if (!sessionId) return;
+      visitorSockets.set(sessionId, Math.max(0, (visitorSockets.get(sessionId) || 1) - 1));
+      broadcastVisitors();
+    });
   });
+
+  // ---------------- Visitor presence (HTTP heartbeat; no socket needed until a chat starts) ----------------
+  const router = Router();
+  const presenceLimiter = rateLimit({ windowMs: 60_000, limit: 120 });
+  const VISITOR_RE = /^[0-9a-z-]{8,40}$/i;
+
+  router.post('/presence', presenceLimiter, (req, res) => {
+    const b = req.body || {};
+    const id = String(b.visitorId || '');
+    if (!VISITOR_RE.test(id)) return res.status(400).json({ error: 'Invalid visitor' });
+    const now = Date.now();
+    const path = clean(b.path, 200) || '/';
+    let v = visitors.get(id);
+    if (!v) {
+      const a = cleanAttribution(b.attribution);
+      v = {
+        id, firstSeen: now, pages: [], attribution: a,
+        source: a ? [a.source, a.medium].filter(Boolean).join(' / ') + (a.campaign ? ` · ${a.campaign}` : '') : '(direct)',
+      };
+      visitors.set(id, v);
+    }
+    if (v.path !== path) v.pages = [...v.pages, path].slice(-20);
+    Object.assign(v, {
+      path,
+      title: clean(b.title, 160),
+      device: b.device === 'mobile' || b.device === 'tablet' ? b.device : 'desktop',
+      visible: b.visible !== false,
+      lastSeen: now,
+    });
+    if (UUID_RE.test(b.chatSessionId || '')) v.chatSessionId = b.chatSessionId;
+    const invite = invites.get(id) || null;
+    if (invite) invites.delete(id);
+    broadcastVisitors();
+    res.json({ invite });
+  });
+
+  router.post('/presence/leave', presenceLimiter, (req, res) => {
+    const id = String(req.body?.visitorId || '');
+    if (visitors.delete(id)) broadcastVisitors();
+    res.status(204).end();
+  });
+
+  return router;
 }

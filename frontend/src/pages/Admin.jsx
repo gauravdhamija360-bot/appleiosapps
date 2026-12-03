@@ -1,10 +1,32 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
-import { MessagesSquare, Inbox, LogOut, ArrowUp, UserPlus, XCircle, Bot, RefreshCw } from 'lucide-react';
+import { MessagesSquare, Inbox, LogOut, ArrowUp, UserPlus, XCircle, Bot, RefreshCw, Users, Smartphone, Monitor, Tablet, Send } from 'lucide-react';
 import { Logo } from '../components/Nav.jsx';
 import { brand } from '../data.js';
 
 const TOKEN_KEY = 'studio_agent_token';
+const AVAILABLE_KEY = 'studio_agent_available';
+
+/** The signed-in agent's name, read from the login token (display only). */
+function agentNameFrom(token) {
+  try { return JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).name || 'our team'; } catch { return 'our team'; }
+}
+
+/** One-tap questions for a human taking over a chat. */
+const quickAsks = (name) => [
+  `Hi! I'm ${name.split(' ')[0]} from ${brand.short} 👋 I'm a real person on our team. How can I help you today?`,
+  'What kind of app are you planning to build?',
+  'What can I assist you with right now?',
+  'Do you already have an app, or is this a new idea?',
+  'Could you share your email so we can send you a free quote?',
+];
+
+const ago = (ms) => {
+  const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  return m < 60 ? `${m}m ${s % 60}s` : `${Math.floor(m / 60)}h ${m % 60}m`;
+};
 
 async function api(path, token, options = {}) {
   const res = await fetch(`/api${path}`, {
@@ -56,7 +78,7 @@ function Login({ onLogin }) {
   );
 }
 
-function Chats({ token, socket }) {
+function Chats({ token, socket, focusId, agentName, onlineSessions }) {
   const [filter, setFilter] = useState('open');
   const [sessions, setSessions] = useState([]);
   const [activeId, setActiveId] = useState(null);
@@ -69,6 +91,14 @@ function Chats({ token, socket }) {
 
   const load = useCallback(() => api(`/admin/chats?status=${filter}`, token).then(setSessions), [filter, token]);
   useEffect(() => { load(); }, [load]);
+
+  // Opened from the Live visitors tab.
+  useEffect(() => {
+    if (!focusId?.id) return;
+    setFilter('open');
+    setActiveId(focusId.id);
+    api('/admin/chats?status=open', token).then(setSessions);
+  }, [focusId, token]);
 
   useEffect(() => {
     if (!socket) return;
@@ -118,7 +148,7 @@ function Chats({ token, socket }) {
         {sessions.map((s) => (
           <div key={s.id} className={`inbox-item${s.id === activeId ? ' active' : ''}`} onClick={() => setActiveId(s.id)}>
             <div className="row">
-              <strong>{s.visitor_name || s.visitor_email || `Visitor ${s.id.slice(0, 5)}`}</strong>
+              <strong>{s.visitor_name || s.visitor_email || `Visitor ${s.id.slice(0, 5)}`}{onlineSessions?.has(s.id) && <span className="online-tag"> · on site</span>}</strong>
               <span className={`mode ${s.mode}`}>{s.mode === 'bot' ? 'AI' : s.mode === 'waiting' ? 'Needs human' : s.agent_name || 'Agent'}</span>
             </div>
             <p>{s.last_message}</p>
@@ -154,6 +184,11 @@ function Chats({ token, socket }) {
               ))}
               {visitorTyping && <div className="typing"><i /><i /><i /></div>}
             </div>
+            {active.status === 'open' && (
+              <div className="quick-asks">
+                {quickAsks(agentName).map((q) => <button key={q} type="button" title={q} onClick={() => setDraft(q)}>{q.length > 42 ? `${q.slice(0, 40)}…` : q}</button>)}
+              </div>
+            )}
             <form className="chat-input" onSubmit={send}>
               <textarea rows={1} value={draft} placeholder={active.mode === 'agent' ? 'Reply to the visitor…' : 'Type to join and reply…'}
                 onChange={(e) => { setDraft(e.target.value); socket.emit('agent:typing', { sessionId: activeId, typing: true }); }}
@@ -163,6 +198,78 @@ function Chats({ token, socket }) {
           </>
         )}
       </div>
+    </div>
+  );
+}
+
+function chatBadge(v) {
+  if (!v.chat) return <small>Browsing</small>;
+  if (v.chat.status === 'closed') return <span className="mode">Chat closed</span>;
+  if (v.chat.mode === 'bot') return <span className="mode bot">Chatting with AI</span>;
+  if (v.chat.mode === 'waiting') return <span className="mode waiting">Asked for a human</span>;
+  return <span className="mode agent">With {v.chat.agent_name || 'team'}</span>;
+}
+
+const DeviceIcon = ({ d }) => (d === 'mobile' ? <Smartphone size={15} /> : d === 'tablet' ? <Tablet size={15} /> : <Monitor size={15} />);
+
+function Visitors({ socket, visitors, agentName, onOpenChat }) {
+  const [inviting, setInviting] = useState(null);
+  const [draft, setDraft] = useState('');
+  const [error, setError] = useState('');
+  const [, tick] = useState(0);
+  useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(t); }, []);
+
+  const startInvite = (v) => { setInviting(v.id); setError(''); setDraft(quickAsks(agentName)[0]); };
+  const sendInvite = (v) => {
+    socket.emit('agent:invite', { visitorId: v.id, body: draft }, (res) => {
+      if (res?.error) return setError(res.error);
+      setInviting(null);
+      onOpenChat(res.sessionId);
+    });
+  };
+
+  return (
+    <div className="table-wrap">
+      <table className="visitors">
+        <thead><tr><th>Visitor</th><th>Viewing now</th><th>Pages</th><th>Source</th><th>Device</th><th>On site</th><th>Chat</th><th /></tr></thead>
+        <tbody>
+          {visitors.length === 0 && <tr><td colSpan={8} className="empty" style={{ height: 160 }}>Nobody is on the website right now. Visitors appear here live.</td></tr>}
+          {visitors.map((v) => (
+            <tr key={v.id}>
+              <td>
+                <span className={`live${v.visible ? '' : ' idle'}`} title={v.visible ? 'Looking at the site' : 'Site is in a background tab'} />
+                <strong>{v.chat?.visitor_name || v.chat?.visitor_email || `Visitor ${v.id.slice(0, 5)}`}</strong>
+                {v.chat?.visitor_email && v.chat?.visitor_name && <><br /><small>{v.chat.visitor_email}</small></>}
+              </td>
+              <td><span className="page-title" title={v.title}>{v.title?.split(' | ')[0] || v.path}</span><small>{v.path}</small></td>
+              <td>{v.pages.length}</td>
+              <td>{v.source || '—'}</td>
+              <td><DeviceIcon d={v.device} /></td>
+              <td style={{ whiteSpace: 'nowrap' }}>{ago(v.firstSeen)}</td>
+              <td>{chatBadge(v)}</td>
+              <td style={{ whiteSpace: 'nowrap' }}>
+                {inviting === v.id ? (
+                  <div className="invite-box">
+                    <textarea rows={3} value={draft} onChange={(e) => setDraft(e.target.value)} />
+                    <div className="quick-asks" style={{ padding: 0 }}>
+                      {quickAsks(agentName).slice(1).map((q) => <button key={q} type="button" onClick={() => setDraft(q)}>{q.length > 34 ? `${q.slice(0, 32)}…` : q}</button>)}
+                    </div>
+                    {error && <small style={{ color: '#d70015' }}>{error}</small>}
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button className="btn btn-primary btn-sm" disabled={!draft.trim()} onClick={() => sendInvite(v)}><Send size={13} /> Send as {agentName.split(' ')[0]}</button>
+                      <button className="btn btn-sm" style={{ background: '#f2f2f7' }} onClick={() => setInviting(null)}>Cancel</button>
+                    </div>
+                  </div>
+                ) : v.chat && v.chat.status === 'open' ? (
+                  <button className="btn btn-primary btn-sm" onClick={() => onOpenChat(v.chat.id)}><MessagesSquare size={13} /> Open chat</button>
+                ) : (
+                  <button className="btn btn-secondary btn-sm" onClick={() => startInvite(v)}><UserPlus size={13} /> Start chat</button>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
@@ -212,14 +319,28 @@ export default function Admin() {
   const [tab, setTab] = useState('chats');
   const [socket, setSocket] = useState(null);
   const [stats, setStats] = useState(null);
+  const [available, setAvailable] = useState(() => localStorage.getItem(AVAILABLE_KEY) !== 'false');
+  const [visitors, setVisitors] = useState([]);
+  const [focusChat, setFocusChat] = useState(null);
+  const agentName = token ? agentNameFrom(token) : '';
+  const openChat = (id) => { setFocusChat({ id, at: Date.now() }); setTab('chats'); };
+  const toggleAvailable = () => {
+    const next = !available;
+    setAvailable(next);
+    localStorage.setItem(AVAILABLE_KEY, String(next));
+    socket?.emit('agent:availability', { available: next });
+  };
 
   const logout = useCallback(() => { localStorage.removeItem(TOKEN_KEY); setToken(null); }, []);
 
   useEffect(() => {
     if (!token) return;
     document.title = `Agent console — ${brand.name}`;
-    const s = io({ auth: { token }, transports: ['websocket', 'polling'] });
+    const s = io({ auth: { token, available: localStorage.getItem(AVAILABLE_KEY) !== 'false' }, transports: ['websocket', 'polling'] });
     setSocket(s);
+    const loadVisitors = () => s.emit('agent:visitors', {}, (res) => res?.visitors && setVisitors(res.visitors));
+    s.on('connect', loadVisitors);
+    s.on('visitors', setVisitors);
     if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
     return () => s.disconnect();
   }, [token]);
@@ -244,21 +365,30 @@ export default function Admin() {
           <button className={tab === 'chats' ? 'active' : ''} onClick={() => setTab('chats')}>
             <MessagesSquare size={15} /> Live chats {stats?.waiting_chats > 0 && <span className="count">{stats.waiting_chats}</span>}
           </button>
+          <button className={tab === 'visitors' ? 'active' : ''} onClick={() => setTab('visitors')}>
+            <Users size={15} /> Live visitors {visitors.length > 0 && <span className="count" style={{ background: '#34c759' }}>{visitors.length}</span>}
+          </button>
           <button className={tab === 'inquiries' ? 'active' : ''} onClick={() => setTab('inquiries')}>
             <Inbox size={15} /> Quote requests {stats?.new_inquiries > 0 && <span className="count">{stats.new_inquiries}</span>}
           </button>
         </div>
         <span className="spacer" />
+        <button className={`avail ${available ? 'on' : 'off'}`} onClick={toggleAvailable} title="Visitors see whether the team is online, and are offered a human when you are available">
+          <i /> {available ? 'Available for chat' : 'Away'}
+        </button>
         <button className="btn btn-sm" style={{ background: '#f2f2f7' }} onClick={logout}><LogOut size={14} /> Sign out</button>
       </div>
       <main className="admin-main">
         <div className="admin-stats">
+          <div className="admin-stat"><span>Visitors on site now</span><strong>{visitors.length}</strong></div>
           <div className="admin-stat"><span>Open chats</span><strong>{stats?.open_chats ?? '–'}</strong></div>
           <div className="admin-stat"><span>Waiting for a human</span><strong>{stats?.waiting_chats ?? '–'}</strong></div>
           <div className="admin-stat"><span>New quote requests</span><strong>{stats?.new_inquiries ?? '–'}</strong></div>
           <div className="admin-stat"><span>Total quote requests</span><strong>{stats?.total_inquiries ?? '–'}</strong></div>
         </div>
-        {tab === 'chats' ? <Chats token={token} socket={socket} /> : <Inquiries token={token} socket={socket} />}
+        {tab === 'chats' && <Chats token={token} socket={socket} focusId={focusChat} agentName={agentName} onlineSessions={new Set(visitors.filter((v) => v.inChat).map((v) => v.chatSessionId))} />}
+        {tab === 'visitors' && <Visitors socket={socket} visitors={visitors} agentName={agentName} onOpenChat={openChat} />}
+        {tab === 'inquiries' && <Inquiries token={token} socket={socket} />}
       </main>
     </div>
   );
