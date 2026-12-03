@@ -89,7 +89,7 @@ export default function ContactForm() {
       <div className="container contact">
         <Reveal className="contact-info">
           <p className="eyebrow">Get a quote</p>
-          <h2 className="title">What kind of iOS app<br />do you need?</h2>
+          <h2 className="title">What kind of iOS app <br />do you need?</h2>
           <p className="subtitle" style={{ margin: 0 }}>
             Leave your question or project idea. We build fast — and we’ll contact you very shortly with next steps.
           </p>

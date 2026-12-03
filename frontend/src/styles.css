@@ -141,7 +141,7 @@ button, input, select, textarea { font: inherit; letter-spacing: inherit; }
 .phone.dark .tabbar { border-color: #222; }
 
 @media (max-width: 820px) {
-  .hero-devices { height: 440px; gap: 0; }
+  .hero-devices { height: auto; gap: 0; margin-top: 48px; }
   .hero-devices .phone:nth-child(2), .hero-devices .phone:nth-child(4) { display: none; }
 }
 
@@ -460,4 +460,14 @@ td select { border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px;
 @media (prefers-reduced-motion: reduce) {
   .cat-tile, .cat-blob, .cat-icon svg, .card-pop { animation: none; }
   .cat-tile, .cat-tile:hover, .cat-tile.active { transition: none; transform: none; }
+}
+
+/* Mobile polish: natural title wrapping, room for the chat button, anchors below both sticky bars */
+@media (max-width: 640px) {
+  .title br { display: none; }
+  .title { font-size: 32px; }
+  .footer { padding-bottom: 100px; }
+  html { scroll-padding-top: 116px; }
+  .hero { padding-top: 56px; }
+  .hero-badge { font-size: 12px; }
 }

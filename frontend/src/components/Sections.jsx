@@ -66,7 +66,7 @@ export function Platforms() {
       <div className="container center">
         <Reveal>
           <p className="eyebrow">One studio. Every Apple platform.</p>
-          <h2 className="title">Native apps for every screen<br />your customers use.</h2>
+          <h2 className="title">Native apps for every screen <br />your customers use.</h2>
         </Reveal>
         <div className="platforms">
           {platforms.map(({ icon: Icon, name, tech }, i) => (
@@ -109,7 +109,7 @@ export function AppTypes() {
       <div className="container center">
         <Reveal>
           <p className="eyebrow">Apps we build</p>
-          <h2 className="title">Future-ready apps for the next<br />generation of Apple devices.</h2>
+          <h2 className="title">Future-ready apps for the next <br />generation of Apple devices.</h2>
           <p className="subtitle">From your first MVP to apps used by millions — here are the kinds of products our developers ship every day.</p>
         </Reveal>
         <div className="cat-tiles" role="tablist" aria-label="Filter apps by category">
@@ -164,7 +164,7 @@ export function UpgradeSection() {
         <div className="ai-hero">
           <Reveal>
             <p className="eyebrow">{upgrade.eyebrow}</p>
-            <h2 className="title">{upgrade.title[0]}<br /><span className="gradient-text">{upgrade.title[1]}</span></h2>
+            <h2 className="title">{upgrade.title[0]} <br /><span className="gradient-text">{upgrade.title[1]}</span></h2>
             <p className="subtitle" style={{ margin: 0 }}>{upgrade.intro}</p>
             <ul className="ai-list upgrade-why">
               {upgrade.why.map((w) => <li key={w}><CheckCircle2 size={20} /> {w}</li>)}
@@ -215,7 +215,7 @@ export function AISection() {
         <div className="ai-hero">
           <Reveal>
             <p className="eyebrow">AI & Chatbots</p>
-            <h2 className="title">Intelligence,<br /><span className="gradient-text">built right in.</span></h2>
+            <h2 className="title">Intelligence, <br /><span className="gradient-text">built right in.</span></h2>
             <p className="subtitle" style={{ margin: 0 }}>
               We integrate large language models, AI chatbots and on-device machine learning into iOS apps —
               securely, with real business results.
@@ -253,7 +253,7 @@ export function Engagements() {
       <div className="container center">
         <Reveal>
           <p className="eyebrow">Dedicated development</p>
-          <h2 className="title">Hire the way that<br />fits your project.</h2>
+          <h2 className="title">Hire the way that <br />fits your project.</h2>
           <p className="subtitle">Dedicated engineers, a complete team, or a fixed-scope build. Every option includes a tailored quote based on your requirements.</p>
         </Reveal>
         <div className="grid grid-3" style={{ marginTop: 50, textAlign: 'left' }}>
@@ -280,7 +280,7 @@ export function Process() {
       <div className="container">
         <Reveal className="center">
           <p className="eyebrow">How we work</p>
-          <h2 className="title">From idea to App Store,<br />in record time.</h2>
+          <h2 className="title">From idea to App Store, <br />in record time.</h2>
           <p className="subtitle">A clear, transparent process with a working build in your hands every single week.</p>
         </Reveal>
         <div className="steps">
