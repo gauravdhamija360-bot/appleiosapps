@@ -1,0 +1,65 @@
+# Production stack for appleiosapps.com on the shared pdfcreations.com server.
+# HTTPS is handled by the server-wide Caddy at /srv/proxy, which reaches the
+# website over the external Docker network "web" at the hostname "appleiosapps".
+# No ports are published on the host.
+#
+# Run from the project root on the server:
+#   docker compose -p appleiosapps -f deploy/docker-compose.prod.yml up -d --build
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    # Small-server tuning: the VPS has 1 CPU and 2 GB RAM shared with pdfcreations.
+    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=30", "-c", "work_mem=2MB"]
+    volumes:
+      - ${PG_DATA:?set PG_DATA}:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+    mem_limit: 256m
+    networks: [internal]
+
+  api:
+    build: ../backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 4000
+      TRUST_PROXY: 2   # Caddy + nginx
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
+      CORS_ORIGIN: ${CORS_ORIGIN}
+      ADMIN_NAME: ${ADMIN_NAME}
+      ADMIN_EMAIL: ${ADMIN_EMAIL}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD}
+      BRAND_NAME: ${BRAND_NAME}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-claude-opus-5-5}
+      NODE_OPTIONS: --max-old-space-size=160
+    mem_limit: 224m
+    networks: [internal]
+
+  web:
+    build: ../frontend
+    restart: unless-stopped
+    depends_on: [api]
+    mem_limit: 64m
+    networks:
+      internal:
+      web:
+        aliases: [appleiosapps]
+
+networks:
+  internal:
+  web:
+    external: true

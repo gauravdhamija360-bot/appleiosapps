@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#000000" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="512x512" href="/icon-512.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/site.webmanifest" />
+    <link rel="preconnect" href="https://www.googletagmanager.com" />
+    <!--app-head-->
+    <!-- Google Consent Mode v2 + Google Tag Manager (not loaded on the /admin console) -->
+    <script>
+      window.dataLayer = window.dataLayer || [];
+      function gtag(){dataLayer.push(arguments);}
+      (function () {
+        if (location.pathname.indexOf('/admin') === 0) return;
+        var denied = { ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied', analytics_storage: 'denied' };
+        var granted = { ad_storage: 'granted', ad_user_data: 'granted', ad_personalization: 'granted', analytics_storage: 'granted' };
+        // Visitors in the EEA, UK and Switzerland must opt in; everyone else can opt out from the banner.
+        gtag('consent', 'default', Object.assign({ wait_for_update: 500 }, granted));
+        gtag('consent', 'default', Object.assign({ region: ['AT','BE','BG','HR','CY','CZ','DK','EE','FI','FR','DE','GR','HU','IE','IT','LV','LT','LU','MT','NL','PL','PT','RO','SK','SI','ES','SE','IS','LI','NO','GB','CH'] }, denied));
+        gtag('set', 'ads_data_redaction', true);
+        gtag('set', 'url_passthrough', true);
+        var saved = null;
+        try { saved = localStorage.getItem('aia_consent'); } catch (e) {}
+        if (saved === 'granted') gtag('consent', 'update', granted);
+        if (saved === 'denied') gtag('consent', 'update', denied);
+        (function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+        new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+        j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+        'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+        })(window,document,'script','dataLayer','GTM-N9LHWWKX');
+        // Google Ads tag (AW-17348865485): conversion tracking for search ads.
+        var ads = document.createElement('script');
+        ads.async = true;
+        ads.src = 'https://www.googletagmanager.com/gtag/js?id=AW-17348865485';
+        document.head.appendChild(ads);
+        gtag('js', new Date());
+        gtag('config', 'AW-17348865485');
+      })();
+    </script>
+  </head>
+  <body>
+    <noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-N9LHWWKX" height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>

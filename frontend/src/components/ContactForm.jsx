@@ -1,0 +1,140 @@
+import { useRef, useState } from 'react';
+import { Mail, Clock, MessageCircle, ShieldCheck, CheckCircle2, Send } from 'lucide-react';
+import { appTypeOptions, budgetOptions, timelineOptions, engagementOptions, brand } from '../data.js';
+import { Reveal } from './Sections.jsx';
+import { track, getAttribution } from '../analytics.js';
+
+const empty = { name: '', email: '', phone: '', company: '', appType: '', engagement: '', budget: '', timeline: '', message: '' };
+
+function validate(v) {
+  const e = {};
+  if (v.name.trim().length < 2) e.name = 'Please enter your name';
+  if (!/^\S+@\S+\.\S+$/.test(v.email)) e.email = 'Please enter a valid email';
+  if (!v.appType) e.appType = 'Choose the kind of app';
+  if (v.message.trim().length < 10) e.message = 'Tell us a little more (at least 10 characters)';
+  return e;
+}
+
+export default function ContactForm() {
+  const [values, setValues] = useState(empty);
+  const [errors, setErrors] = useState({});
+  const [state, setState] = useState('idle'); // idle | sending | done | error
+  const [serverError, setServerError] = useState('');
+
+  const set = (k) => (e) => setValues({ ...values, [k]: e.target.value });
+  const startedRef = useRef(false);
+  const onFormFocus = (e) => {
+    if (startedRef.current) return;
+    startedRef.current = true;
+    track('form_start', { form_name: 'quote_request', first_field: e.target.id?.replace('f-', '') });
+  };
+  // Non-personal details about the lead, safe to send to analytics.
+  const leadParams = (v) => ({
+    form_name: 'quote_request',
+    app_type: v.appType,
+    engagement_model: v.engagement || '(not set)',
+    budget_range: v.budget || '(not set)',
+    timeline: v.timeline || '(not set)',
+    has_phone: Boolean(v.phone.trim()),
+    has_company: Boolean(v.company.trim()),
+  });
+
+  async function submit(e) {
+    e.preventDefault();
+    const found = validate(values);
+    setErrors(found);
+    if (Object.keys(found).length) {
+      track('form_validation_error', { form_name: 'quote_request', error_fields: Object.keys(found).join(',') });
+      return;
+    }
+    setState('sending');
+    setServerError('');
+    try {
+      const res = await fetch('/api/inquiries', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...values, attribution: getAttribution() }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(res.status === 429 ? 'Too many requests — please try again in a few minutes.' : data.error || 'Could not send your message.');
+      }
+      track('generate_lead', { ...leadParams(values), lead_source: 'contact_form' });
+      setState('done');
+      setValues(empty);
+    } catch (err) {
+      track('form_submit_error', { form_name: 'quote_request', error_message: err.message.slice(0, 100) });
+      setServerError(err.message);
+      setState('error');
+    }
+  }
+
+  const Field = ({ name, label, children, full }) => (
+    <div className={`field${full ? ' full' : ''}${errors[name] ? ' invalid' : ''}`}>
+      <label htmlFor={`f-${name}`}>{label}</label>
+      {children}
+      {errors[name] && <div className="err">{errors[name]}</div>}
+    </div>
+  );
+
+  const select = (name, options, placeholder) => (
+    <select id={`f-${name}`} value={values[name]} onChange={set(name)}>
+      <option value="">{placeholder}</option>
+      {options.map((o) => <option key={o} value={o}>{o}</option>)}
+    </select>
+  );
+
+  return (
+    <section className="section bg-gray" id="contact">
+      <div className="container contact">
+        <Reveal className="contact-info">
+          <p className="eyebrow">Get a quote</p>
+          <h2 className="title">What kind of iOS app<br />do you need?</h2>
+          <p className="subtitle" style={{ margin: 0 }}>
+            Leave your question or project idea. We build fast — and we’ll contact you very shortly with next steps.
+          </p>
+          <ul className="contact-points">
+            <li><span className="ico"><Clock size={20} /></span><div><strong>Reply within 24 hours</strong><span>Usually much sooner, with a tailored plan and quote.</span></div></li>
+            <li><span className="ico"><MessageCircle size={20} /></span><div><strong>Prefer to chat?</strong><span>Our live chat is open — talk to our AI assistant or a team member.</span></div></li>
+            <li><span className="ico"><ShieldCheck size={20} /></span><div><strong>Your idea is safe</strong><span>Happy to sign an NDA before we discuss details.</span></div></li>
+            <li><span className="ico"><Mail size={20} /></span><div><strong>Email us directly</strong><span><a href={`mailto:${brand.email}`}>{brand.email}</a></span></div></li>
+          </ul>
+        </Reveal>
+
+        <Reveal className="form" delay={120}>
+          {state === 'done' ? (
+            <div className="success" role="status">
+              <CheckCircle2 size={56} />
+              <h3 style={{ fontSize: 28, margin: '0 0 8px' }}>Thank you — message received!</h3>
+              <p style={{ color: 'var(--ink-2)', margin: '0 0 24px' }}>Our team will contact you very shortly. Meanwhile, feel free to keep chatting with us.</p>
+              <button className="btn btn-secondary" onClick={() => { startedRef.current = false; setState('idle'); }}>Send another message</button>
+            </div>
+          ) : (
+            <form onSubmit={submit} onFocus={onFormFocus} noValidate>
+              <div className="form-grid">
+                {Field({ name: 'name', label: 'Full name *', children: <input id="f-name" autoComplete="name" value={values.name} onChange={set('name')} /> })}
+                {Field({ name: 'email', label: 'Email *', children: <input id="f-email" type="email" autoComplete="email" value={values.email} onChange={set('email')} /> })}
+                {Field({ name: 'phone', label: 'Phone / WhatsApp', children: <input id="f-phone" type="tel" autoComplete="tel" value={values.phone} onChange={set('phone')} /> })}
+                {Field({ name: 'company', label: 'Company', children: <input id="f-company" autoComplete="organization" value={values.company} onChange={set('company')} /> })}
+                {Field({ name: 'appType', label: 'Type of app *', full: true, children: select('appType', appTypeOptions, 'Choose an app type…') })}
+                {Field({ name: 'engagement', label: 'How would you like to work?', children: select('engagement', engagementOptions, 'Select…') })}
+                {Field({ name: 'budget', label: 'Estimated budget', children: select('budget', budgetOptions, 'Select…') })}
+                {Field({ name: 'timeline', label: 'Timeline', full: true, children: select('timeline', timelineOptions, 'When do you want to launch?') })}
+                {Field({ name: 'message', label: 'Tell us about your app *', full: true, children: (
+                  <textarea id="f-message" placeholder="What should the app do? Who is it for? Any must-have features or apps you like?" value={values.message} onChange={set('message')} />
+                ) })}
+              </div>
+              {state === 'error' && <div className="form-alert error" role="alert">{serverError}</div>}
+              <div className="form-footer">
+                <small>We’ll only use your details to reply to you.</small>
+                <button className="btn btn-primary" disabled={state === 'sending'}>
+                  {state === 'sending' ? 'Sending…' : <>Send message <Send size={16} /></>}
+                </button>
+              </div>
+            </form>
+          )}
+        </Reveal>
+      </div>
+    </section>
+  );
+}

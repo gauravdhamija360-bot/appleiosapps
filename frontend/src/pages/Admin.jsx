@@ -1,0 +1,265 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { io } from 'socket.io-client';
+import { MessagesSquare, Inbox, LogOut, ArrowUp, UserPlus, XCircle, Bot, RefreshCw } from 'lucide-react';
+import { Logo } from '../components/Nav.jsx';
+import { brand } from '../data.js';
+
+const TOKEN_KEY = 'studio_agent_token';
+
+async function api(path, token, options = {}) {
+  const res = await fetch(`/api${path}`, {
+    ...options,
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, ...options.headers },
+  });
+  if (res.status === 401) throw Object.assign(new Error('Session expired'), { status: 401 });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Request failed');
+  return res.json();
+}
+
+const time = (d) => new Date(d).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+/** "google / cpc · spring_sale" style label for where a lead came from. */
+function sourceLabel(a) {
+  if (!a) return '—';
+  const main = [a.source, a.medium].filter(Boolean).join(' / ');
+  return a.campaign ? `${main} · ${a.campaign}` : main || '—';
+}
+
+function Login({ onLogin }) {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const submit = async (e) => {
+    e.preventDefault();
+    setError('');
+    const res = await fetch('/api/admin/login', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) return setError(data.error || 'Login failed');
+    localStorage.setItem(TOKEN_KEY, data.token);
+    onLogin(data.token);
+  };
+  return (
+    <div className="login">
+      <form onSubmit={submit}>
+        <Logo size={44} />
+        <h1>Agent console</h1>
+        <p style={{ margin: 0, color: 'var(--ink-2)' }}>Sign in to answer live chats and manage quote requests.</p>
+        <div className="field"><label>Email</label><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" required /></div>
+        <div className="field"><label>Password</label><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required /></div>
+        {error && <div className="form-alert error">{error}</div>}
+        <button className="btn btn-primary">Sign in</button>
+        <a href="/" style={{ textAlign: 'center', fontSize: 14 }}>← Back to website</a>
+      </form>
+    </div>
+  );
+}
+
+function Chats({ token, socket }) {
+  const [filter, setFilter] = useState('open');
+  const [sessions, setSessions] = useState([]);
+  const [activeId, setActiveId] = useState(null);
+  const [messages, setMessages] = useState([]);
+  const [draft, setDraft] = useState('');
+  const [visitorTyping, setVisitorTyping] = useState(false);
+  const bodyRef = useRef(null);
+  const activeRef = useRef(null);
+  activeRef.current = activeId;
+
+  const load = useCallback(() => api(`/admin/chats?status=${filter}`, token).then(setSessions), [filter, token]);
+  useEffect(() => { load(); }, [load]);
+
+  useEffect(() => {
+    if (!socket) return;
+    const onUpdate = (s) => setSessions((prev) => {
+      const rest = prev.filter((x) => x.id !== s.id);
+      if (s.status !== filter) return rest;
+      return [s, ...rest].sort((a, b) => new Date(b.updated_at) - new Date(a.updated_at));
+    });
+    const onMessage = (m) => { if (m.session_id === activeRef.current) setMessages((p) => (p.some((x) => x.id === m.id) ? p : [...p, m])); };
+    const onTyping = (t) => { if (t.sessionId === activeRef.current && t.from === 'visitor') setVisitorTyping(t.typing); };
+    const onWaiting = () => {
+      if (window.Notification?.permission === 'granted') new window.Notification('A visitor is asking for a human');
+    };
+    socket.on('session:update', onUpdate);
+    socket.on('message', onMessage);
+    socket.on('typing', onTyping);
+    socket.on('session:waiting', onWaiting);
+    return () => { socket.off('session:update', onUpdate); socket.off('message', onMessage); socket.off('typing', onTyping); socket.off('session:waiting', onWaiting); };
+  }, [socket, filter]);
+
+  useEffect(() => {
+    if (!activeId) return;
+    setVisitorTyping(false);
+    api(`/admin/chats/${activeId}/messages`, token).then(setMessages);
+    socket?.emit('agent:watch', { sessionId: activeId });
+  }, [activeId, token, socket]);
+
+  useEffect(() => { bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight }); }, [messages, visitorTyping]);
+
+  const active = sessions.find((s) => s.id === activeId);
+  const send = (e) => {
+    e.preventDefault();
+    if (!draft.trim()) return;
+    socket.emit('agent:message', { sessionId: activeId, body: draft.trim() });
+    setDraft('');
+  };
+  const emit = (event) => socket.emit(event, { sessionId: activeId });
+
+  return (
+    <div className="inbox">
+      <div className="inbox-list">
+        <div className="inbox-filter">
+          {['open', 'closed'].map((f) => <button key={f} className={`chip${filter === f ? ' active' : ''}`} onClick={() => setFilter(f)}>{f === 'open' ? 'Open' : 'Closed'}</button>)}
+          <button className="chip" onClick={load} aria-label="Refresh" style={{ marginLeft: 'auto' }}><RefreshCw size={14} /></button>
+        </div>
+        {sessions.length === 0 && <div className="empty" style={{ height: 200 }}>No {filter} conversations yet.</div>}
+        {sessions.map((s) => (
+          <div key={s.id} className={`inbox-item${s.id === activeId ? ' active' : ''}`} onClick={() => setActiveId(s.id)}>
+            <div className="row">
+              <strong>{s.visitor_name || s.visitor_email || `Visitor ${s.id.slice(0, 5)}`}</strong>
+              <span className={`mode ${s.mode}`}>{s.mode === 'bot' ? 'AI' : s.mode === 'waiting' ? 'Needs human' : s.agent_name || 'Agent'}</span>
+            </div>
+            <p>{s.last_message}</p>
+            <div className="row">
+              <small>{time(s.updated_at)}</small>
+              {s.unread_count > 0 && s.id !== activeId && <span className="count">{s.unread_count}</span>}
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="convo">
+        {!active ? (
+          <div className="empty"><div><MessagesSquare size={40} style={{ margin: '0 auto 10px' }} />Select a conversation to view it.<br />The AI assistant answers visitors until you join.</div></div>
+        ) : (
+          <>
+            <div className="convo-head">
+              <div>
+                <strong>{active.visitor_name || 'Anonymous visitor'}</strong>
+                <div style={{ fontSize: 13, color: 'var(--ink-2)' }}>{active.visitor_email || 'No email yet'} · started {time(active.created_at)} · source: {sourceLabel(active.attribution)}</div>
+              </div>
+              <span className="spacer" />
+              {active.mode !== 'agent' && active.status === 'open' && <button className="btn btn-primary btn-sm" onClick={() => emit('agent:join')}><UserPlus size={14} /> Join chat</button>}
+              {active.mode === 'agent' && <button className="btn btn-secondary btn-sm" onClick={() => emit('agent:handback')}><Bot size={14} /> Hand back to AI</button>}
+              {active.status === 'open' && <button className="btn btn-sm" style={{ background: '#f2f2f7' }} onClick={() => emit('agent:close')}><XCircle size={14} /> Close</button>}
+            </div>
+            <div className="chat-body" ref={bodyRef}>
+              {messages.map((m) => (
+                <div key={m.id} style={{ display: 'contents' }}>
+                  {m.sender !== 'system' && <div className={`msg-meta${m.sender === 'visitor' ? '' : ' right'}`}>{m.sender === 'visitor' ? 'Visitor' : m.sender === 'bot' ? 'AI assistant' : m.agent_name}</div>}
+                  {/* In the console, team/AI messages sit on the right, visitor on the left. */}
+                  <div className={`msg ${m.sender === 'visitor' ? 'agent' : m.sender === 'system' ? 'system' : 'visitor'}`} style={m.sender === 'bot' ? { background: '#8944ab' } : undefined}>{m.body}</div>
+                </div>
+              ))}
+              {visitorTyping && <div className="typing"><i /><i /><i /></div>}
+            </div>
+            <form className="chat-input" onSubmit={send}>
+              <textarea rows={1} value={draft} placeholder={active.mode === 'agent' ? 'Reply to the visitor…' : 'Type to join and reply…'}
+                onChange={(e) => { setDraft(e.target.value); socket.emit('agent:typing', { sessionId: activeId, typing: true }); }}
+                onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) send(e); }} />
+              <button className="send-btn" disabled={!draft.trim()} aria-label="Send"><ArrowUp size={20} /></button>
+            </form>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const STATUSES = ['new', 'contacted', 'quoted', 'won', 'lost'];
+
+function Inquiries({ token, socket }) {
+  const [rows, setRows] = useState([]);
+  useEffect(() => { api('/admin/inquiries', token).then(setRows); }, [token]);
+  useEffect(() => {
+    if (!socket) return;
+    const onNew = (r) => setRows((p) => [r, ...p]);
+    socket.on('inquiry:new', onNew);
+    return () => socket.off('inquiry:new', onNew);
+  }, [socket]);
+
+  const update = async (id, status) => {
+    const updated = await api(`/admin/inquiries/${id}`, token, { method: 'PATCH', body: JSON.stringify({ status }) });
+    setRows((p) => p.map((r) => (r.id === id ? updated : r)));
+  };
+
+  return (
+    <div className="table-wrap">
+      <table>
+        <thead><tr><th>Received</th><th>Client</th><th>App</th><th>Engagement / budget / timeline</th><th>Message</th><th>Source</th><th>Status</th></tr></thead>
+        <tbody>
+          {rows.length === 0 && <tr><td colSpan={7} className="empty" style={{ height: 160 }}>No inquiries yet.</td></tr>}
+          {rows.map((r) => (
+            <tr key={r.id}>
+              <td style={{ whiteSpace: 'nowrap' }}>{time(r.created_at)}</td>
+              <td><strong>{r.name}</strong><br /><a href={`mailto:${r.email}`}>{r.email}</a>{r.phone && <><br />{r.phone}</>}{r.company && <><br /><small>{r.company}</small></>}</td>
+              <td>{r.app_type}</td>
+              <td>{[r.engagement, r.budget, r.timeline].filter(Boolean).join(' · ') || '—'}</td>
+              <td><div className="msgcell">{r.message}</div></td>
+              <td title={r.attribution?.referrer || ''}>{sourceLabel(r.attribution)}</td>
+              <td><select value={r.status} onChange={(e) => update(r.id, e.target.value)}>{STATUSES.map((s) => <option key={s}>{s}</option>)}</select></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export default function Admin() {
+  const [token, setToken] = useState(() => localStorage.getItem(TOKEN_KEY));
+  const [tab, setTab] = useState('chats');
+  const [socket, setSocket] = useState(null);
+  const [stats, setStats] = useState(null);
+
+  const logout = useCallback(() => { localStorage.removeItem(TOKEN_KEY); setToken(null); }, []);
+
+  useEffect(() => {
+    if (!token) return;
+    document.title = `Agent console — ${brand.name}`;
+    const s = io({ auth: { token }, transports: ['websocket', 'polling'] });
+    setSocket(s);
+    if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
+    return () => s.disconnect();
+  }, [token]);
+
+  useEffect(() => {
+    if (!token) return;
+    const refresh = () => api('/admin/stats', token).then(setStats).catch((e) => e.status === 401 && logout());
+    refresh();
+    const t = setInterval(refresh, 15000);
+    socket?.on('session:update', refresh);
+    socket?.on('inquiry:new', refresh);
+    return () => { clearInterval(t); socket?.off('session:update', refresh); socket?.off('inquiry:new', refresh); };
+  }, [token, socket, logout]);
+
+  if (!token) return <Login onLogin={setToken} />;
+
+  return (
+    <div className="admin">
+      <div className="admin-bar">
+        <a href="/" className="nav-brand" style={{ color: 'var(--ink)' }}><Logo /> Console</a>
+        <div className="tabs">
+          <button className={tab === 'chats' ? 'active' : ''} onClick={() => setTab('chats')}>
+            <MessagesSquare size={15} /> Live chats {stats?.waiting_chats > 0 && <span className="count">{stats.waiting_chats}</span>}
+          </button>
+          <button className={tab === 'inquiries' ? 'active' : ''} onClick={() => setTab('inquiries')}>
+            <Inbox size={15} /> Quote requests {stats?.new_inquiries > 0 && <span className="count">{stats.new_inquiries}</span>}
+          </button>
+        </div>
+        <span className="spacer" />
+        <button className="btn btn-sm" style={{ background: '#f2f2f7' }} onClick={logout}><LogOut size={14} /> Sign out</button>
+      </div>
+      <main className="admin-main">
+        <div className="admin-stats">
+          <div className="admin-stat"><span>Open chats</span><strong>{stats?.open_chats ?? '–'}</strong></div>
+          <div className="admin-stat"><span>Waiting for a human</span><strong>{stats?.waiting_chats ?? '–'}</strong></div>
+          <div className="admin-stat"><span>New quote requests</span><strong>{stats?.new_inquiries ?? '–'}</strong></div>
+          <div className="admin-stat"><span>Total quote requests</span><strong>{stats?.total_inquiries ?? '–'}</strong></div>
+        </div>
+        {tab === 'chats' ? <Chats token={token} socket={socket} /> : <Inquiries token={token} socket={socket} />}
+      </main>
+    </div>
+  );
+}
