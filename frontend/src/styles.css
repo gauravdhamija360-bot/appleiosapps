@@ -799,3 +799,62 @@ td select { border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px;
 .showcase .hero-devices { margin-top: 56px; }
 .showcase .hero-glow { background: var(--hx-grad); opacity: 0.3; }
 @media (max-width: 640px) { .showcase { padding-top: 56px; } .showcase .hero-devices { margin-top: 36px; } }
+
+/* ---------- 4th screen: live delivery tracker (hero) ---------- */
+.deliv .phone-screen { background: #fff; }
+.deliv .phone-status { position: relative; z-index: 4; }
+.deliv-island {
+  position: absolute; top: 9px; left: 50%; transform: translateX(-50%); z-index: 5; height: 26px; min-width: 150px; padding: 0 10px 0 9px;
+  border-radius: 20px; background: #000; color: #fff; display: flex; align-items: center; gap: 6px; font-size: 10.5px; font-weight: 600;
+  animation: deliv-island 6s ease-in-out infinite;
+}
+.deliv-island svg { color: #f472b6; }
+.deliv-island span { opacity: 0.75; font-weight: 500; }
+.deliv-island b { margin-left: auto; color: #4ade80; font-size: 11px; }
+@keyframes deliv-island { 0%, 100% { min-width: 150px; } 50% { min-width: 162px; } }
+.deliv-map { position: relative; margin: 2px 11px 0; height: 262px; border-radius: 22px; overflow: hidden; }
+.deliv-map svg { display: block; }
+.deliv-route { stroke-dasharray: 8 7; animation: deliv-dash 1.2s linear infinite; }
+@keyframes deliv-dash { to { stroke-dashoffset: -15; } }
+.deliv-courier {
+  position: absolute; left: 0; top: 0; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 50%;
+  background: linear-gradient(135deg, #8b5cf6, #ec4899); color: #fff; display: grid; place-items: center;
+  box-shadow: 0 0 0 4px rgba(236,72,153,0.25), 0 6px 14px rgba(139,92,246,0.5);
+  offset-path: path('M 30 228 C 60 200, 70 170, 104 160 S 150 120, 140 88 S 170 40, 196 36'); offset-rotate: 0deg;
+  animation: deliv-move 9s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+@keyframes deliv-move { 0% { offset-distance: 8%; } 85%, 100% { offset-distance: 88%; } }
+.deliv-home {
+  position: absolute; left: 196px; top: 36px; transform: translate(-50%, -85%); width: 30px; height: 30px; border-radius: 50% 50% 50% 4px;
+  rotate: -45deg; background: #0b1020; color: #fff; display: grid; place-items: center; box-shadow: 0 6px 14px rgba(0,0,0,0.25);
+}
+.deliv-home svg { rotate: 45deg; }
+.deliv-eta-chip { position: absolute; left: 10px; top: 10px; background: rgba(255,255,255,0.92); border-radius: 980px; padding: 4px 9px; font-size: 10px; font-weight: 600; color: #0b1020; box-shadow: 0 4px 10px rgba(0,0,0,0.08); }
+.deliv-sheet { margin: -26px 8px 0; position: relative; z-index: 3; background: #fff; border-radius: 22px; padding: 12px 13px 14px; box-shadow: 0 -6px 24px rgba(15, 23, 42, 0.12); display: grid; gap: 8px; text-align: left; }
+.deliv-head { display: flex; align-items: flex-start; justify-content: space-between; }
+.deliv-head small { display: block; font-size: 10.5px; color: #6b7280; }
+.deliv-head strong { font-family: var(--display); font-size: 24px; line-height: 1.05; letter-spacing: -0.02em; color: #0b1020; }
+.deliv-live { display: inline-flex; align-items: center; gap: 5px; font-size: 10px; font-weight: 700; color: #16a34a; background: #dcfce7; border-radius: 980px; padding: 3px 8px; }
+.deliv-live i { width: 6px; height: 6px; border-radius: 50%; background: #16a34a; animation: hx-ping 2s infinite; }
+.deliv-steps { display: flex; align-items: center; }
+.deliv-steps span { width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center; flex-shrink: 0; color: #fff; }
+.deliv-steps span.done { background: #8b5cf6; }
+.deliv-steps span.now { background: #fff; box-shadow: inset 0 0 0 4px #ec4899; }
+.deliv-steps i { flex: 1; height: 3px; margin: 0 3px; border-radius: 3px; }
+.deliv-steps i.done { background: #8b5cf6; }
+.deliv-steps i.now { background: linear-gradient(90deg, #8b5cf6, #ec4899); }
+.deliv-step-labels { display: flex; justify-content: space-between; font-size: 9px; color: #6b7280; margin-top: -4px; }
+.deliv-driver { display: flex; align-items: center; gap: 8px; background: #f8fafc; border-radius: 14px; padding: 7px 8px; }
+.deliv-avatar { width: 30px; height: 30px; border-radius: 50%; background: linear-gradient(135deg, #f59e0b, #ec4899); color: #fff; font-size: 11px; font-weight: 700; display: grid; place-items: center; }
+.deliv-driver div { flex: 1; display: grid; line-height: 1.2; }
+.deliv-driver strong { font-size: 12px; color: #0b1020; }
+.deliv-driver small { font-size: 10px; color: #6b7280; display: inline-flex; align-items: center; gap: 3px; }
+.deliv-driver button { width: 28px; height: 28px; border-radius: 50%; border: 0; background: #ede9fe; color: #6d28d9; display: grid; place-items: center; }
+.deliv-driver button.call { background: #16a34a; color: #fff; }
+@media (prefers-reduced-motion: reduce) { .deliv-route, .deliv-courier, .deliv-island, .deliv-live i { animation: none !important; } .deliv-courier { offset-distance: 60%; } }
+/* Keep the floating cards clear of the delivery screen's details on wide screens */
+@media (min-width: 961px) {
+  .hx-float.f1 { top: 22px; left: -34px; }
+  .hx-float.f2 { top: 250px; right: -36px; }
+  .hx-float.f3 { bottom: 14px; left: -44px; }
+}

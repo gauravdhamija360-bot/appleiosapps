@@ -6,7 +6,7 @@ import {
 import {
   brand, platforms, appTypes, aiFeatures, engagements, process, techStack, highlights, faqs, upgrade, upgradeOption,
 } from '../data.js';
-import { ShopPhone, ChatPhone, SocialPhone } from './PhoneMockups.jsx';
+import { ShopPhone, ChatPhone, SocialPhone, DeliveryPhone } from './PhoneMockups.jsx';
 import { Logo } from './Nav.jsx';
 import { track } from '../analytics.js';
 import { pages, landingPaths } from '../seo.js';
@@ -91,10 +91,10 @@ export function Hero({ page }) {
 
         <div className="hx-visual" aria-hidden="true">
           <div className="hx-ring" />
-          <ShopPhone />
+          <DeliveryPhone />
           <div className="hx-float f1"><span>✅</span><div><strong>Approved</strong><small>App Store review</small></div></div>
           <div className="hx-float f2"><span>⚡</span><div><strong>Build ready</strong><small>Weekly TestFlight</small></div></div>
-          <div className="hx-float f3"><span>🛍️</span><div><strong>Apple Pay checkout</strong><small>In one tap</small></div></div>
+          <div className="hx-float f3"><span>📍</span><div><strong>Live Activity</strong><small>ETA on the Lock Screen</small></div></div>
         </div>
       </div>
       <p className="hx-note container">Apple iOS Apps is an independent development studio, not affiliated with Apple Inc.</p>

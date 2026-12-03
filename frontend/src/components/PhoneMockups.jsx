@@ -1,4 +1,4 @@
-import { Home, Search, ShoppingBag, User, MessageCircle, Heart, Sparkles, Bell, Star } from 'lucide-react';
+import { Home, Search, ShoppingBag, User, MessageCircle, Heart, Sparkles, Bell, Star, Phone as PhoneIcon, Check, Bike, MapPin } from 'lucide-react';
 
 function Phone({ dark, children }) {
   return (
@@ -89,5 +89,58 @@ export function SocialPhone() {
       </div>
       <Tabbar icons={[Home, Search, Heart, User]} />
     </Phone>
+  );
+}
+
+/* Live delivery tracker: map with an animated route, a courier moving along it,
+   a Dynamic Island-style ETA pill and a driver sheet. Pure SVG/CSS, no images. */
+const ROUTE = 'M 30 228 C 60 200, 70 170, 104 160 S 150 120, 140 88 S 170 40, 196 36';
+
+export function DeliveryPhone() {
+  return (
+    <div className="phone deliv" aria-hidden="true">
+      <div className="phone-screen">
+        <div className="deliv-island"><Bike size={13} /><span>On the way</span><b>8 min</b></div>
+        <div className="phone-status"><span>9:41</span><span>●●● 100%</span></div>
+        <div className="deliv-map">
+          <svg width="228" height="262" viewBox="0 0 228 262">
+            <rect width="228" height="262" fill="#eef2f7" />
+            <path d="M0 70 Q 60 60 120 80 T 228 70 L228 0 L0 0Z" fill="#dbeafe" />
+            <rect x="150" y="150" width="70" height="56" rx="10" fill="#dcfce7" />
+            <rect x="12" y="20" width="58" height="40" rx="8" fill="#dcfce7" />
+            {['M0 120 H228', 'M0 196 H228', 'M48 0 V262', 'M118 0 V262', 'M182 0 V262', 'M0 250 L228 130'].map((d) => (
+              <path key={d} d={d} stroke="#fff" strokeWidth="9" fill="none" strokeLinecap="round" />
+            ))}
+            <path d={ROUTE} stroke="#c7d2fe" strokeWidth="7" fill="none" strokeLinecap="round" />
+            <path d={ROUTE} className="deliv-route" stroke="url(#dgrad)" strokeWidth="5" fill="none" strokeLinecap="round" />
+            <defs>
+              <linearGradient id="dgrad" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stopColor="#8b5cf6" /><stop offset="0.55" stopColor="#ec4899" /><stop offset="1" stopColor="#f59e0b" /></linearGradient>
+            </defs>
+            <circle cx="30" cy="228" r="6" fill="#fff" stroke="#8b5cf6" strokeWidth="3" />
+          </svg>
+          <div className="deliv-home"><MapPin size={16} /></div>
+          <div className="deliv-courier"><Bike size={13} /></div>
+          <div className="deliv-eta-chip">🏠 Home · 2.1 km</div>
+        </div>
+        <div className="deliv-sheet">
+          <div className="deliv-head">
+            <div><small>Arriving in</small><strong>8 min</strong></div>
+            <span className="deliv-live"><i /> Live</span>
+          </div>
+          <div className="deliv-steps">
+            <span className="done"><Check size={10} /></span><i className="done" />
+            <span className="done"><Check size={10} /></span><i className="now" />
+            <span className="now" />
+          </div>
+          <div className="deliv-step-labels"><span>Ordered</span><span>Picked up</span><span>On the way</span></div>
+          <div className="deliv-driver">
+            <span className="deliv-avatar">MJ</span>
+            <div><strong>Maya</strong><small><Star size={10} fill="#f59e0b" color="#f59e0b" /> 4.9 · Scooter</small></div>
+            <button tabIndex={-1}><MessageCircle size={14} /></button>
+            <button tabIndex={-1} className="call"><PhoneIcon size={14} /></button>
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }
