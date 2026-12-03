@@ -791,3 +791,11 @@ td select { border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px;
   .hx-bg i, .hx-visual .phone, .hx-ring, .hx-float, .hx-live { animation: none !important; }
 }
 #quote-form { scroll-margin-top: 140px; }
+
+/* Three-phone showcase under the hero (phones rise from the bottom edge, as in the original design) */
+.showcase { background: linear-gradient(180deg, #f5f5f7 0%, #fff 100%); padding: 80px 0 0; overflow: hidden; }
+.showcase .title { margin-bottom: 0; }
+.showcase .eyebrow { font-family: var(--display); font-size: 15px; letter-spacing: 0.04em; text-transform: uppercase; background: var(--hx-grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.showcase .hero-devices { margin-top: 56px; }
+.showcase .hero-glow { background: var(--hx-grad); opacity: 0.3; }
+@media (max-width: 640px) { .showcase { padding-top: 56px; } .showcase .hero-devices { margin-top: 36px; } }

@@ -6,7 +6,7 @@ import {
 import {
   brand, platforms, appTypes, aiFeatures, engagements, process, techStack, highlights, faqs, upgrade, upgradeOption,
 } from '../data.js';
-import { ChatPhone } from './PhoneMockups.jsx';
+import { ShopPhone, ChatPhone, SocialPhone } from './PhoneMockups.jsx';
 import { Logo } from './Nav.jsx';
 import { track } from '../analytics.js';
 import { pages, landingPaths } from '../seo.js';
@@ -91,14 +91,34 @@ export function Hero({ page }) {
 
         <div className="hx-visual" aria-hidden="true">
           <div className="hx-ring" />
-          <ChatPhone />
+          <ShopPhone />
           <div className="hx-float f1"><span>✅</span><div><strong>Approved</strong><small>App Store review</small></div></div>
           <div className="hx-float f2"><span>⚡</span><div><strong>Build ready</strong><small>Weekly TestFlight</small></div></div>
-          <div className="hx-float f3"><span>🤖</span><div><strong>AI assistant</strong><small>Built into your app</small></div></div>
+          <div className="hx-float f3"><span>🛍️</span><div><strong>Apple Pay checkout</strong><small>In one tap</small></div></div>
         </div>
       </div>
       <p className="hx-note container">Apple iOS Apps is an independent development studio, not affiliated with Apple Inc.</p>
     </header>
+  );
+}
+
+/** The three-phone showcase (shopping, AI chat, social) shown right under the hero. */
+export function Showcase() {
+  return (
+    <section className="showcase" aria-label="Examples of apps we build">
+      <div className="container center">
+        <p className="eyebrow">Shopping · AI chat · Social</p>
+        <h2 className="title">Apps your customers will love to open.</h2>
+      </div>
+      <div className="container">
+        <div className="hero-devices" aria-hidden="true">
+          <div className="hero-glow" />
+          <ShopPhone />
+          <ChatPhone />
+          <SocialPhone />
+        </div>
+      </div>
+    </section>
   );
 }
 

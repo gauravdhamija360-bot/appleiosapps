@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { Routes, Route } from 'react-router-dom';
 import Nav from './components/Nav.jsx';
 import {
-  Hero, SeoContent, UpgradeSection, UPGRADE_PATH, Platforms, AppTypes, AISection, Engagements, Process, TechStack, FAQ, CTABand, Footer,
+  Hero, Showcase, SeoContent, UpgradeSection, UPGRADE_PATH, Platforms, AppTypes, AISection, Engagements, Process, TechStack, FAQ, CTABand, Footer,
 } from './components/Sections.jsx';
 import ContactForm from './components/ContactForm.jsx';
 import ChatWidget from './components/ChatWidget.jsx';
@@ -33,6 +33,7 @@ function Page({ page }) {
       <Nav />
       <main>
         <Hero page={page} />
+        <Showcase />
         {page.path === UPGRADE_PATH && <UpgradeSection />}
         <SeoContent page={page} />
         <Platforms />
