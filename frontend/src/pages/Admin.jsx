@@ -911,9 +911,33 @@ function Inquiries({ token, socket }) {
   );
 }
 
+const ADMIN_TABS = ['analytics', 'chats', 'visitors', 'records', 'inquiries'];
+const TAB_KEY = 'studio_admin_tab';
+/** Section to open: from the address first, then the last one used, else Analytics. */
+function initialTab() {
+  const fromHash = window.location.hash.slice(1);
+  if (ADMIN_TABS.includes(fromHash)) return fromHash;
+  try { const saved = localStorage.getItem(TAB_KEY); if (ADMIN_TABS.includes(saved)) return saved; } catch { /* private mode */ }
+  return 'analytics';
+}
+
 export default function Admin() {
   const [token, setToken] = useState(() => localStorage.getItem(TOKEN_KEY));
-  const [tab, setTab] = useState('analytics');
+  // The open section lives in the address (#records, #chats…) so a reload or the Back button keeps your place.
+  const [tab, setTabState] = useState(initialTab);
+  const setTab = useCallback((next) => {
+    setTabState(next);
+    try { localStorage.setItem(TAB_KEY, next); } catch { /* private mode */ }
+    if (window.location.hash !== `#${next}`) window.history.pushState(null, '', `#${next}`);
+  }, []);
+  useEffect(() => {
+    if (window.location.hash !== `#${tab}`) window.history.replaceState(null, '', `#${tab}`);
+    const onNav = () => { const h = window.location.hash.slice(1); if (ADMIN_TABS.includes(h)) setTabState(h); };
+    window.addEventListener('popstate', onNav);
+    window.addEventListener('hashchange', onNav);
+    return () => { window.removeEventListener('popstate', onNav); window.removeEventListener('hashchange', onNav); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [socket, setSocket] = useState(null);
   const [stats, setStats] = useState(null);
   const [available, setAvailable] = useState(() => localStorage.getItem(AVAILABLE_KEY) !== 'false');
