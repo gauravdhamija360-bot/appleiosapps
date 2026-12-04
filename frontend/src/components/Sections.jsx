@@ -417,13 +417,13 @@ export function SeoContent({ page }) {
   );
 }
 
-export function FAQ({ items = faqs }) {
+export function FAQ({ items = faqs, eyebrow = 'Questions', title = 'Good to know.' }) {
   return (
     <section className="section" id="faq">
       <div className="container">
         <Reveal className="center">
-          <p className="eyebrow">Questions</p>
-          <h2 className="title">Good to know.</h2>
+          <p className="eyebrow">{eyebrow}</p>
+          <h2 className="title">{title}</h2>
         </Reveal>
         <div className="faq">
           {items.map(({ q, a }) => (
@@ -455,7 +455,7 @@ export function CTABand() {
   );
 }
 
-export function Footer() {
+export function Footer({ home = '' }) {
   const year = new Date().getFullYear();
   return (
     <footer className="footer">
@@ -468,11 +468,11 @@ export function Footer() {
         <div className="footer-grid">
           <div>
             <h4>Apps We Build</h4>
-            <ul>{['E-commerce', 'Social Media', 'Chat & Messaging', 'AI Chatbots', 'Health & Fitness'].map((x) => <li key={x}><a href="#apps">{x}</a></li>)}</ul>
+            <ul>{['E-commerce', 'Social Media', 'Chat & Messaging', 'AI Chatbots', 'Health & Fitness'].map((x) => <li key={x}><a href={`${home}#apps`}>{x}</a></li>)}</ul>
           </div>
           <div>
             <h4>Services</h4>
-            <ul>{['Dedicated Developer', 'Dedicated Team', 'Fixed-scope MVP', 'AI Integration', 'App Maintenance'].map((x) => <li key={x}><a href="#hire">{x}</a></li>)}</ul>
+            <ul>{['Dedicated Developer', 'Dedicated Team', 'Fixed-scope MVP', 'AI Integration', 'App Maintenance'].map((x) => <li key={x}><a href={`${home}#hire`}>{x}</a></li>)}</ul>
           </div>
           <div>
             <h4>Explore</h4>
@@ -481,8 +481,9 @@ export function Footer() {
           <div>
             <h4>Company</h4>
             <ul>
-              <li><a href="#process">Process</a></li>
-              <li><a href="#faq">FAQ</a></li>
+              <li><a href={`${home}#process`}>Process</a></li>
+              <li><a href="/guides">Guides</a></li>
+              <li><a href={`${home}#faq`}>FAQ</a></li>
               <li><a href="#contact">Contact</a></li>
               <li><a href="/admin" rel="nofollow">Team login</a></li>
             </ul>

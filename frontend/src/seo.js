@@ -2,6 +2,7 @@
 // Target keywords (priority order): apple app developer, apple developers, apple application developer,
 // apple devs, apple's xcode, ios developers.
 import { brand, faqs as generalFaqs } from './data.js';
+import { guides, guidePath, GUIDES_UPDATED } from './guides.js';
 
 export const SITE_URL = 'https://appleiosapps.com';
 
@@ -253,6 +254,28 @@ pages['/ios-27-app-upgrade'] = {
 
 export const landingPaths = Object.keys(pages).filter((p) => p !== '/');
 
+// ---------- Guides (articles) ----------
+export const guidesIndexPage = {
+  path: '/guides',
+  kind: 'guides',
+  nav: 'Guides',
+  title: 'iOS App Development Guides: Cost, Hiring & iOS 27',
+  description: 'Free guides for anyone planning an iPhone app: what it costs, Swift vs Flutter, hiring iOS developers, iOS 27 upgrades and App Store review.',
+};
+
+export const guidePages = Object.fromEntries(guides.map((g) => [guidePath(g), {
+  path: guidePath(g),
+  kind: 'guide',
+  guide: g,
+  nav: g.title,
+  title: g.seoTitle,
+  description: g.description,
+  ogType: 'article',
+}]));
+
+/** Every prerendered, indexable page: service pages, the guides index and each guide. */
+export const allPages = { ...pages, [guidesIndexPage.path]: guidesIndexPage, ...guidePages };
+
 export const notFoundPage = {
   path: '/404',
   title: 'Page not found | Apple iOS Apps',
@@ -264,6 +287,38 @@ export const notFoundPage = {
 export const faqsFor = (page) => [...(page.faqs || []), ...generalFaqs];
 
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+function guideGraph(page, url, org) {
+  const crumbs = [{ name: 'Home', item: `${SITE_URL}/` }, { name: 'Guides', item: `${SITE_URL}/guides` }];
+  if (page.kind === 'guide') crumbs.push({ name: page.guide.title, item: url });
+  const graph = [
+    org,
+    { '@type': 'WebSite', '@id': `${SITE_URL}/#website`, url: `${SITE_URL}/`, name: brand.name, publisher: { '@id': `${SITE_URL}/#organization` } },
+    {
+      '@type': page.kind === 'guide' ? 'WebPage' : 'CollectionPage', '@id': `${url}#webpage`, url, name: page.title, description: page.description,
+      isPartOf: { '@id': `${SITE_URL}/#website` },
+    },
+    { '@type': 'BreadcrumbList', itemListElement: crumbs.map((c, i) => ({ '@type': 'ListItem', position: i + 1, ...c })) },
+  ];
+  if (page.kind === 'guide') {
+    const g = page.guide;
+    graph.push(
+      {
+        '@type': 'Article', '@id': `${url}#article`, headline: g.title, description: g.description,
+        datePublished: GUIDES_UPDATED, dateModified: GUIDES_UPDATED, inLanguage: 'en',
+        author: { '@id': `${SITE_URL}/#organization` }, publisher: { '@id': `${SITE_URL}/#organization` },
+        mainEntityOfPage: { '@id': `${url}#webpage` }, image: `${SITE_URL}/og-image.png`, articleSection: g.category,
+      },
+      { '@type': 'FAQPage', mainEntity: g.faqs.map(({ q, a }) => ({ '@type': 'Question', name: q, acceptedAnswer: { '@type': 'Answer', text: a } })) },
+    );
+  } else {
+    graph.push({
+      '@type': 'ItemList',
+      itemListElement: guides.map((g, i) => ({ '@type': 'ListItem', position: i + 1, url: `${SITE_URL}${guidePath(g)}`, name: g.title })),
+    });
+  }
+  return graph;
+}
 
 function structuredData(page) {
   const url = SITE_URL + (page.path === '/' ? '/' : page.path);
@@ -277,6 +332,7 @@ function structuredData(page) {
     description: `Apple app developer and iOS development company serving clients in the United States, the United Kingdom and worldwide. ${disclaimer}`,
     areaServed: ['US', 'GB'],
   };
+  if (page.kind) return JSON.stringify({ '@context': 'https://schema.org', '@graph': guideGraph(page, url, org) }).replace(/</g, '\\u003c');
   const graph = [
     org,
     { '@type': 'WebSite', '@id': `${SITE_URL}/#website`, url: `${SITE_URL}/`, name: brand.name, publisher: { '@id': `${SITE_URL}/#organization` } },
@@ -324,7 +380,7 @@ export function headTags(page) {
   tags.push(
     '<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />',
     `<link rel="canonical" href="${url}" />`,
-    '<meta property="og:type" content="website" />',
+    `<meta property="og:type" content="${page.ogType || 'website'}" />`,
     `<meta property="og:site_name" content="${esc(brand.name)}" />`,
     `<meta property="og:title" content="${esc(page.title)}" />`,
     `<meta property="og:description" content="${esc(page.description)}" />`,

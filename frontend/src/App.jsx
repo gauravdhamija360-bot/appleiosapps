@@ -7,7 +7,8 @@ import {
 import ContactForm from './components/ContactForm.jsx';
 import ChatWidget from './components/ChatWidget.jsx';
 import ConsentBanner from './components/ConsentBanner.jsx';
-import { pages, faqsFor, notFoundPage } from './seo.js';
+import { pages, faqsFor, notFoundPage, guidesIndexPage, guidePages } from './seo.js';
+import { GuidesIndex, GuideArticle, GuidesTeaser } from './components/Guides.jsx';
 
 const Admin = lazy(() => import('./pages/Admin.jsx'));
 
@@ -45,9 +46,30 @@ function Page({ page }) {
         <TechStack />
         <ContactForm />
         <FAQ items={faqsFor(page)} />
+        <GuidesTeaser />
         <CTABand />
       </main>
       <Footer />
+      <ClientOnly>
+        <ChatWidget />
+        <ConsentBanner />
+      </ClientOnly>
+    </>
+  );
+}
+
+/** Guides index and articles: their own layout, with the quote form and chat. */
+function GuidePage({ page }) {
+  useHead(page);
+  return (
+    <>
+      <Nav home="/" />
+      <main>
+        {page.kind === 'guides' ? <GuidesIndex /> : <GuideArticle guide={page.guide} />}
+        <ContactForm />
+        <CTABand />
+      </main>
+      <Footer home="/" />
       <ClientOnly>
         <ChatWidget />
         <ConsentBanner />
@@ -60,7 +82,7 @@ function NotFound() {
   useHead(notFoundPage);
   return (
     <>
-      <Nav />
+      <Nav home="/" />
       <main className="section center" style={{ minHeight: '60vh' }}>
         <div className="container">
           <p className="eyebrow">404</p>
@@ -82,6 +104,7 @@ export default function App() {
       <Routes>
         <Route path="/admin" element={<Admin />} />
         {Object.values(pages).map((p) => <Route key={p.path} path={p.path} element={<Page page={p} />} />)}
+        {[guidesIndexPage, ...Object.values(guidePages)].map((p) => <Route key={p.path} path={p.path} element={<GuidePage page={p} />} />)}
         <Route path="*" element={<NotFound />} />
       </Routes>
     </Suspense>

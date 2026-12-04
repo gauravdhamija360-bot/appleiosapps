@@ -10,7 +10,7 @@ const ssrDir = path.join(root, 'dist-ssr');
 const template = fs.readFileSync(path.join(dist, 'index.html'), 'utf8');
 if (!template.includes('<!--app-head-->')) throw new Error('index.html is missing the <!--app-head--> placeholder');
 
-const { render, pages, notFoundPage, headTags, SITE_URL } = await import(pathToFileURL(path.join(ssrDir, 'entry-server.js')).href);
+const { render, allPages: pages, notFoundPage, headTags, SITE_URL } = await import(pathToFileURL(path.join(ssrDir, 'entry-server.js')).href);
 
 const page = (head, html = '') => template
   .replace('<!--app-head-->', head)
@@ -31,8 +31,8 @@ const today = new Date().toISOString().slice(0, 10);
 const urls = Object.values(pages).map((p) => `  <url>
     <loc>${SITE_URL}${p.path}</loc>
     <lastmod>${today}</lastmod>
-    <changefreq>${p.path === '/' ? 'weekly' : 'monthly'}</changefreq>
-    <priority>${p.path === '/' ? '1.0' : '0.8'}</priority>
+    <changefreq>${p.path === '/' || p.path === '/guides' ? 'weekly' : 'monthly'}</changefreq>
+    <priority>${p.path === '/' ? '1.0' : p.kind === 'guide' ? '0.7' : '0.8'}</priority>
   </url>`).join('\n');
 fs.writeFileSync(path.join(dist, 'sitemap.xml'), `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">

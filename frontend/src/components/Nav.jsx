@@ -21,11 +21,13 @@ const links = [
   ['#ai', 'AI & Chatbots'],
   ['#hire', 'Hire Developers'],
   ['#process', 'Process'],
-  ['#faq', 'FAQ'],
+  ['/guides', 'Guides'],
   ['#contact', 'Contact'],
 ];
 
-export default function Nav() {
+/** `home` is '/' on pages without the homepage sections (guides), so section links go back to the homepage. */
+export default function Nav({ home = '' }) {
+  const to = (href) => (href.startsWith('#') && href !== '#contact' ? `${home}${href}` : href);
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -34,7 +36,7 @@ export default function Nav() {
           <a href="/" className="nav-brand"><Logo /> {brand.name}</a>
           <ul className={`nav-links${open ? ' open' : ''}`}>
             {links.map(([href, label]) => (
-              <li key={href}><a href={href} onClick={() => setOpen(false)}>{label}</a></li>
+              <li key={href}><a href={to(href)} onClick={() => setOpen(false)}>{label}</a></li>
             ))}
           </ul>
           <button className="nav-toggle" aria-label="Toggle menu" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -46,8 +48,8 @@ export default function Nav() {
         <div className="container">
           <span className="subnav-title"><i className="hx-live" /> Independent iOS app studio</span>
           <div className="subnav-right">
-            <a href="#apps">Overview</a>
-            <a href="#hire">Pricing models</a>
+            <a href={to('#apps')}>Overview</a>
+            <a href="/guides">Guides</a>
             <a href="#contact" className="btn hx-btn btn-sm">Get a free quote</a>
           </div>
         </div>
