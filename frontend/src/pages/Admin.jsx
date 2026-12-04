@@ -4,6 +4,7 @@ import { MessagesSquare, Inbox, LogOut, ArrowUp, UserPlus, XCircle, Bot, Refresh
 import { Logo } from '../components/Nav.jsx';
 import { brand } from '../data.js';
 import Analytics, { dur, EVENT_NAMES } from './Analytics.jsx';
+import { TZ_COUNTRY } from '../tzCountries.js';
 
 const TOKEN_KEY = 'studio_agent_token';
 const AVAILABLE_KEY = 'studio_agent_available';
@@ -25,13 +26,91 @@ const quickAsks = (name) => [
 /** Emoji flag from a 2-letter country code. */
 const flag = (cc) => (cc && /^[A-Z]{2}$/i.test(cc) ? String.fromCodePoint(...[...cc.toUpperCase()].map((c) => 127397 + c.charCodeAt(0))) : '');
 
-/** "Mumbai, Maharashtra, India 400001" — or the browser time zone when no location database is installed. */
+const regionNames = (() => { try { return new Intl.DisplayNames(['en'], { type: 'region' }); } catch { return null; } })();
+const TZ_CITY_FIX = { Calcutta: 'Kolkata', Saigon: 'Ho Chi Minh City', Katmandu: 'Kathmandu', Rangoon: 'Yangon', Kiev: 'Kyiv' };
+
+/** Country from the IP location (if installed) or else from the browser time zone. */
+function countryOf(x) {
+  const cc = String(x?.country_code || TZ_COUNTRY[x?.timezone] || '').toUpperCase();
+  if (!cc) return null;
+  return { cc, name: x?.country || regionNames?.of(cc) || cc, flag: flag(cc), fromTz: !x?.country_code };
+}
+
+/** "🇮🇳 India · Kolkata time", or the full IP location when the database is installed. */
 function place(x) {
   if (!x) return '—';
   const parts = [x.city, x.region, x.country].filter(Boolean);
   if (parts.length) return `${flag(x.country_code)} ${parts.join(', ')}${x.postal ? ` ${x.postal}` : ''}`.trim();
-  return x.timezone ? `🕒 ${x.timezone.replace(/_/g, ' ')}` : '—';
+  const c = countryOf(x);
+  if (c) {
+    const city = x.timezone?.split('/').pop().replace(/_/g, ' ');
+    return `${c.flag} ${c.name}${city && city !== c.name ? ` · ${TZ_CITY_FIX[city] || city} time` : ''}`;
+  }
+  return x.timezone ? `🌐 Unknown (${x.timezone})` : '—';
 }
+
+const AVATAR_GRADS = [
+  ['#8b5cf6', '#ec4899'], ['#2563eb', '#06b6d4'], ['#f59e0b', '#ef4444'], ['#10b981', '#0ea5e9'],
+  ['#ec4899', '#f97316'], ['#6366f1', '#a855f7'], ['#14b8a6', '#84cc16'], ['#0ea5e9', '#6366f1'],
+];
+function Avatar({ v, size = 38 }) {
+  const seed = [...String(v.id)].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) >>> 0, 7);
+  const [a, b] = AVATAR_GRADS[seed % AVATAR_GRADS.length];
+  const label = (v.name || v.email || v.id).replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase();
+  return <span className="vr-avatar" style={{ width: size, height: size, background: `linear-gradient(135deg, ${a}, ${b})`, fontSize: size * 0.36 }}>{label}</span>;
+}
+
+/** Channel badge: paid, social, search, referral or direct. */
+function sourceKind(a) {
+  const src = String(a?.source || '').toLowerCase();
+  const med = String(a?.medium || '').toLowerCase();
+  if (/cpc|ppc|paid|display|cpm/.test(med) || a?.gclid) return ['paid', '💰 Paid'];
+  if (/social/.test(med) || /facebook|instagram|linkedin|t\.co|twitter|x\.com|youtube|reddit|tiktok|pinterest/.test(src)) return ['social', '💬 Social'];
+  if (/organic/.test(med) || /google|bing|duckduckgo|yahoo|ecosia|baidu|yandex/.test(src)) return ['search', '🔍 Search'];
+  if (/referral/.test(med)) return ['referral', '🔗 Referral'];
+  return ['direct', '➡️ Direct'];
+}
+function SourceBadge({ a }) {
+  const [kind, label] = sourceKind(a);
+  return <span className={`vr-src ${kind}`} title={sourceLabel(a)}>{label}<small>{a?.source && a.source !== '(direct)' ? a.source.replace(/^www\./, '') : ''}</small></span>;
+}
+
+function EngageMeter({ sec }) {
+  const s = Number(sec) || 0;
+  const tier = s < 5 ? 'cold' : s < 30 ? 'warm' : s < 120 ? 'good' : 'hot';
+  return (
+    <div className={`vr-meter ${tier}`} title={`${dur(s)} active`}>
+      <span><i style={{ width: `${Math.max(4, Math.min(100, (s / 300) * 100))}%` }} /></span>
+      <small>{s ? dur(s) : '0s'}</small>
+    </div>
+  );
+}
+
+function StatusBadges({ v, live }) {
+  return (
+    <span className="vr-badges">
+      {live && <span className="vr-badge live"><i className="pulse" /> Live</span>}
+      {v.quotes > 0 && <span className="vr-badge lead">🎯 Lead</span>}
+      {v.chatted && <span className="vr-badge chat">💬 Chatted</span>}
+      {v.visits > 1 && <span className="vr-badge ret">🔁 Returning</span>}
+      {v.engaged_sec < 5 && v.page_views <= 1 && !v.quotes && <span className="vr-badge bounce">💤 Bounced</span>}
+    </span>
+  );
+}
+
+/** Tiny trend line for the colour tiles (white on the gradient). */
+function Spark({ values }) {
+  const w = 120; const h = 36;
+  const max = Math.max(1, ...values);
+  const pts = values.map((v, i) => `${(i / Math.max(1, values.length - 1)) * w},${h - 3 - (v / max) * (h - 6)}`).join(' ');
+  return (
+    <svg className="vr-spark" width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-hidden="true">
+      <polygon points={`0,${h} ${pts} ${w},${h}`} fill="rgba(255,255,255,0.18)" />
+      <polyline points={pts} fill="none" stroke="#fff" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 const deviceLine = (x) => [x?.device, x?.browser, x?.os].filter(Boolean).join(' · ');
 
 const ago = (ms) => {
@@ -437,7 +516,7 @@ function eventDetail(e) {
   return p.cta_text || p.nav_item || p.footer_item || p.faq_question || p.section_id || p.link_url || p.quick_reply || p.category || p.app_category || p.lead_source || '';
 }
 
-function VisitorDetail({ token, id, onClose, onDeleted, onOpenChat }) {
+function VisitorDetail({ token, id, onClose, onDeleted, onOpenChat, live }) {
   const [data, setData] = useState(null);
   const [tlPage, setTlPage] = useState(0);
   const [tlSize, setTlSize] = usePageSize('timeline', 25);
@@ -453,11 +532,30 @@ function VisitorDetail({ token, id, onClose, onDeleted, onOpenChat }) {
   const row = (label, value) => value ? <><dt>{label}</dt><dd>{value}</dd></> : null;
   return (
     <div className="visitor-detail">
-      <div className="convo-head">
-        <strong>{v ? `Visitor ${v.id.slice(0, 8)}` : 'Loading…'}</strong>
-        <span className="spacer" />
-        <button className="btn btn-sm" style={{ background: '#fff0f0', color: '#d70015' }} onClick={remove} disabled={!v}><Trash2 size={14} /> Delete</button>
-        <button className="icon-btn" onClick={onClose} aria-label="Close"><X size={16} /></button>
+      <div className="vd-hero">
+        <div className="vd-top">
+          <span className="spacer" />
+          <button className="btn btn-sm vd-del" onClick={remove} disabled={!v}><Trash2 size={14} /> Delete</button>
+          <button className="icon-btn vd-close" onClick={onClose} aria-label="Close"><X size={16} /></button>
+        </div>
+        {v ? (
+          <>
+            <div className="vd-id">
+              <Avatar v={{ ...v, name: data.chats.find((c) => c.visitor_name)?.visitor_name }} size={56} />
+              <div>
+                <strong>{data.chats.find((c) => c.visitor_name)?.visitor_name || `Visitor ${v.id.slice(0, 8)}`}</strong>
+                <span>{place(v)}</span>
+              </div>
+            </div>
+            <StatusBadges v={{ ...v, quotes: data.quotes?.length || 0, chatted: data.chats.some((c) => c.messages > 0) }} live={live} />
+            <div className="vd-stats">
+              <div><b>{v.visits}</b><small>Visits</small></div>
+              <div><b>{v.page_views}</b><small>Pages</small></div>
+              <div><b>{dur(v.engaged_sec || 0)}</b><small>Engaged</small></div>
+              <div><b>{data.pageviews.length ? Math.round(data.pageviews.reduce((a, p) => a + (p.max_scroll || 0), 0) / data.pageviews.length) : 0}%</b><small>Avg scroll</small></div>
+            </div>
+          </>
+        ) : <div className="vd-loading">Loading…</div>}
       </div>
       {v && (
         <div className="visitor-detail-body">
@@ -519,52 +617,166 @@ function VisitorDetail({ token, id, onClose, onDeleted, onOpenChat }) {
   );
 }
 
-function Records({ token, onOpenChat }) {
+const SEGMENT_CHIPS = [
+  ['', 'All visitors', 'total'],
+  ['leads', '🎯 Leads', 'leads'],
+  ['chatted', '💬 Chatted', 'chatted'],
+  ['returning', '🔁 Returning', 'returning'],
+  ['engaged', '⚡ Engaged 30s+', 'engaged'],
+  ['bounced', '💤 Bounced', 'bounced'],
+];
+const DEVICE_LOOK = { mobile: ['📱 Mobile', '#257de0'], desktop: ['💻 Desktop', '#f47230'], tablet: ['📟 Tablet', '#00b894'] };
+
+function RecordsSummary({ sum, onCountry, country }) {
+  if (!sum) return <div className="vr-tiles loading" />;
+  const t = sum.trend || [];
+  const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
+  // Group the time zones we have seen into countries.
+  const byCountry = {};
+  for (const z of sum.zones || []) {
+    const c = countryOf(z);
+    const key = c?.cc || '??';
+    byCountry[key] ||= { cc: key, name: c?.name || 'Unknown', flag: c?.flag || '🌐', n: 0, zones: [] };
+    byCountry[key].n += z.n;
+    if (z.timezone) byCountry[key].zones.push(z.timezone);
+  }
+  const countries = Object.values(byCountry).sort((a, b) => b.n - a.n).slice(0, 8);
+  const topN = Math.max(1, ...countries.map((c) => c.n));
+  const devTotal = Object.values(sum.devices || {}).reduce((a, b) => a + b, 0);
+  const tiles = [
+    { label: 'Total visitors', value: sum.total.toLocaleString(), sub: `+${sum.new_today} new today`, spark: t.map((d) => d.visitors), grad: 'linear-gradient(135deg, #7c3aed, #4f46e5)', icon: '👥' },
+    { label: 'Returning visitors', value: sum.returning.toLocaleString(), sub: `${pct(sum.returning, sum.total)}% came back`, spark: t.map((d) => d.returning), grad: 'linear-gradient(135deg, #0f766e, #0284c7)', icon: '🔁' },
+    { label: 'Avg. engaged time', value: dur(sum.avg_engaged), sub: `${sum.engaged.toLocaleString()} engaged 30s+`, spark: t.map((d) => d.engaged), grad: 'linear-gradient(135deg, #be185d, #7c3aed)', icon: '⚡' },
+    { label: 'Chatted with you', value: sum.chatted.toLocaleString(), sub: `${pct(sum.chatted, sum.total)}% of visitors`, spark: t.map((d) => d.chats), grad: 'linear-gradient(135deg, #1d4ed8, #7c3aed)', icon: '💬' },
+    { label: 'Leads', value: sum.leads.toLocaleString(), sub: `${pct(sum.leads, sum.total)}% conversion`, spark: t.map((d) => d.leads), grad: 'linear-gradient(135deg, #047857, #0f766e)', icon: '🎯' },
+  ];
+  return (
+    <>
+      <div className="vr-tiles">
+        {tiles.map((x) => (
+          <div key={x.label} className="vr-tile" style={{ background: x.grad }}>
+            <span className="vr-tile-label"><span aria-hidden="true">{x.icon}</span> {x.label}</span>
+            <strong>{x.value}</strong>
+            <small>{x.sub}</small>
+            <Spark values={x.spark} />
+            <span className="vr-tile-note">Last 14 days</span>
+          </div>
+        ))}
+      </div>
+      <div className="vr-panels">
+        <section className="vr-panel">
+          <header><h3>🌍 Top countries</h3><small>From each visitor&apos;s browser time zone · tap to filter</small></header>
+          <ul className="vr-countries">
+            {countries.map((c) => (
+              <li key={c.cc}>
+                <button className={country?.cc === c.cc ? 'active' : ''} onClick={() => onCountry(country?.cc === c.cc ? null : c)}>
+                  <span className="vr-flag">{c.flag}</span>
+                  <span className="vr-cname">{c.name}</span>
+                  <span className="vr-cbar"><i style={{ width: `${(c.n / topN) * 100}%` }} /></span>
+                  <strong>{c.n}</strong>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+        <section className="vr-panel">
+          <header><h3>📲 Devices</h3><small>All recorded visitors</small></header>
+          <div className="vr-devbar">
+            {Object.entries(DEVICE_LOOK).filter(([k]) => sum.devices?.[k]).map(([k, [, color]]) => (
+              <i key={k} style={{ flexGrow: sum.devices[k], background: color }} title={`${k}: ${sum.devices[k]}`}>{pct(sum.devices[k], devTotal) >= 12 && `${pct(sum.devices[k], devTotal)}%`}</i>
+            ))}
+          </div>
+          <ul className="vr-devlist">
+            {Object.entries(DEVICE_LOOK).map(([k, [label, color]]) => (
+              <li key={k}><i style={{ background: color }} />{label}<strong>{(sum.devices?.[k] || 0).toLocaleString()}</strong></li>
+            ))}
+          </ul>
+          <div className="vr-quality">
+            <span>Visitor quality</span>
+            <div>
+              <i className="q-good" style={{ flexGrow: sum.engaged || 0.001 }} title={`Engaged 30s+: ${sum.engaged}`} />
+              <i className="q-mid" style={{ flexGrow: Math.max(0, sum.total - sum.engaged - sum.bounced) || 0.001 }} title="Browsed briefly" />
+              <i className="q-bad" style={{ flexGrow: sum.bounced || 0.001 }} title={`Bounced: ${sum.bounced}`} />
+            </div>
+            <ul><li><i className="q-good" />Engaged {sum.engaged}</li><li><i className="q-mid" />Browsed {Math.max(0, sum.total - sum.engaged - sum.bounced)}</li><li><i className="q-bad" />Bounced {sum.bounced}</li></ul>
+          </div>
+        </section>
+      </div>
+    </>
+  );
+}
+
+function Records({ token, onOpenChat, liveIds }) {
   const [q, setQ] = useState('');
+  const [segment, setSegment] = useState('');
+  const [device, setDevice] = useState('');
+  const [country, setCountry] = useState(null);
+  const [sum, setSum] = useState(null);
   const [data, setData] = useState({ total: 0, rows: [] });
   const [page, setPage] = useState(0);
   const [selected, setSelected] = useState(null);
   const [PAGE, setPageSize] = usePageSize('records', 25);
-  const load = useCallback(() => api(`/admin/visitors?limit=${PAGE}&offset=${page * PAGE}&q=${encodeURIComponent(q)}`, token).then((d) => {
-    if (!d.rows.length && page > 0) return setPage(page - 1);
-    setData(d);
-  }), [token, page, q, PAGE]);
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+  useEffect(() => { api(`/admin/visitors/summary?tz=${encodeURIComponent(tz)}`, token).then(setSum).catch(() => {}); }, [token, tz]);
+  const load = useCallback(() => {
+    const qs = new URLSearchParams({ limit: PAGE, offset: page * PAGE, q });
+    if (segment) qs.set('segment', segment);
+    if (device) qs.set('device', device);
+    if (country?.zones?.length) qs.set('zones', country.zones.join(','));
+    return api(`/admin/visitors?${qs}`, token).then((d) => {
+      if (!d.rows.length && page > 0) return setPage(page - 1);
+      setData(d);
+    });
+  }, [token, page, q, PAGE, segment, device, country]);
   useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t); }, [load]);
+  const reset = (fn) => (val) => { fn(val); setPage(0); };
 
   return (
-    <div style={{ display: 'grid', gap: 14 }}>
+    <div className="vr">
+      <RecordsSummary sum={sum} country={country} onCountry={reset(setCountry)} />
       <VisitorMap token={token} />
       <div className="records">
-        <div className="records-list table-wrap">
-          <div className="records-tools">
-            <Search size={15} />
-            <input placeholder="Search IP, city, country, source, name or email…" value={q} onChange={(e) => { setQ(e.target.value); setPage(0); }} />
-            <small>{data.total} visitors</small>
-          </div>
-          <table className="visitors">
-            <thead><tr><th>Last seen</th><th>Visitor</th><th>Location</th><th>IP</th><th>Device</th><th>Source</th><th>Visits</th><th>Pages</th><th>Engaged</th><th>Chats</th></tr></thead>
-            <tbody>
-              {data.rows.length === 0 && <tr><td colSpan={10} className="empty" style={{ height: 140 }}>No visitor records yet.</td></tr>}
-              {data.rows.map((v) => (
-                <tr key={v.id} className={`clickable${selected === v.id ? ' selected' : ''}`} onClick={() => setSelected(v.id)}>
-                  <td style={{ whiteSpace: 'nowrap' }}>{time(v.last_seen)}</td>
-                  <td><strong>{v.name || v.email || `Visitor ${v.id.slice(0, 5)}`}</strong>{v.name && v.email && <><br /><small>{v.email}</small></>}</td>
-                  <td>{place(v)}</td>
-                  <td><small>{v.ip || '—'}</small></td>
-                  <td><DeviceIcon d={v.device} /> <small>{[v.browser, v.os].filter(Boolean).join(' · ')}</small></td>
-                  <td>{sourceLabel(v.attribution)}</td>
-                  <td>{v.visits}</td>
-                  <td>{v.page_views}</td>
-                  <td style={{ whiteSpace: 'nowrap' }}>{v.engaged_sec ? dur(v.engaged_sec) : '—'}</td>
-                  <td>{v.chats || ''}</td>
-                </tr>
+        <div className="records-list vr-list">
+          <div className="vr-toolbar">
+            <div className="vr-search"><Search size={15} /><input placeholder="Search IP, country, source, name or email…" value={q} onChange={(e) => reset(setQ)(e.target.value)} /></div>
+            <div className="vr-chips">
+              {SEGMENT_CHIPS.map(([key, label, countKey]) => (
+                <button key={key || 'all'} className={`vr-chip${segment === key ? ' active' : ''}`} onClick={() => reset(setSegment)(key)}>
+                  {label}{sum && <b>{(sum[countKey] ?? 0).toLocaleString()}</b>}
+                </button>
               ))}
-            </tbody>
-          </table>
+              <span className="vr-sep" />
+              {Object.entries(DEVICE_LOOK).map(([k, [label]]) => (
+                <button key={k} className={`vr-chip${device === k ? ' active' : ''}`} onClick={() => reset(setDevice)(device === k ? '' : k)}>{label}</button>
+              ))}
+              {country && <button className="vr-chip active" onClick={() => reset(setCountry)(null)}>{country.flag} {country.name} ✕</button>}
+            </div>
+          </div>
+          <div className="vr-rows" role="list">
+            {data.rows.length === 0 && <div className="empty" style={{ height: 160 }}>No visitors match these filters.</div>}
+            {data.rows.map((v) => {
+              const live = liveIds?.has(v.id);
+              return (
+                <button key={v.id} role="listitem" className={`vr-row${selected === v.id ? ' selected' : ''}${v.quotes ? ' is-lead' : ''}`} onClick={() => setSelected(v.id)}>
+                  <span className="vr-who">
+                    <Avatar v={v} />
+                    <span><strong>{v.name || v.email || `Visitor ${v.id.slice(0, 5)}`}</strong><small>{v.name && v.email ? v.email : `Last seen ${time(v.last_seen)}`}</small></span>
+                  </span>
+                  <span className="vr-loc" title={v.timezone || ''}>{place(v)}<small>{v.ip || ''}</small></span>
+                  <SourceBadge a={v.attribution} />
+                  <span className="vr-dev"><DeviceIcon d={v.device} /><small>{[v.browser, v.os].filter(Boolean).join(' · ')}</small></span>
+                  <EngageMeter sec={v.engaged_sec} />
+                  <span className="vr-act"><b>{v.visits}</b> visit{v.visits === 1 ? '' : 's'}<small>{v.page_views} page{v.page_views === 1 ? '' : 's'}{v.avg_scroll != null ? ` · ${v.avg_scroll}% scroll` : ''}</small></span>
+                  <StatusBadges v={v} live={live} />
+                </button>
+              );
+            })}
+          </div>
           <Pager total={data.total} page={page} size={PAGE} onPage={setPage} onSize={setPageSize} noun="visitors" />
         </div>
         {selected && (
-          <VisitorDetail token={token} id={selected} onClose={() => setSelected(null)} onOpenChat={onOpenChat}
+          <VisitorDetail token={token} id={selected} live={liveIds?.has(selected)} onClose={() => setSelected(null)} onOpenChat={onOpenChat}
             onDeleted={(id) => { setSelected(null); setData((d) => ({ total: d.total - 1, rows: d.rows.filter((r) => r.id !== id) })); }} />
         )}
       </div>
@@ -692,7 +904,7 @@ export default function Admin() {
         <button className="btn btn-sm" style={{ background: '#f2f2f7' }} onClick={logout}><LogOut size={14} /> Sign out</button>
       </div>
       <main className="admin-main">
-        {tab !== 'analytics' && tab !== 'visitors' && <div className="admin-stats">
+        {(tab === 'chats' || tab === 'inquiries') && <div className="admin-stats">
           <div className="admin-stat"><span>Visitors on site now</span><strong>{visitors.length}</strong></div>
           <div className="admin-stat"><span>Open chats</span><strong>{stats?.open_chats ?? '–'}</strong></div>
           <div className="admin-stat"><span>Waiting for a human</span><strong>{stats?.waiting_chats ?? '–'}</strong></div>
@@ -702,7 +914,7 @@ export default function Admin() {
         {tab === 'analytics' && <Analytics token={token} api={api} liveCount={visitors.length} />}
         {tab === 'chats' && <Chats token={token} socket={socket} focusId={focusChat} agentName={agentName} onlineSessions={new Set(visitors.filter((v) => v.inChat).map((v) => v.chatSessionId))} />}
         {tab === 'visitors' && <Visitors socket={socket} visitors={visitors} agentName={agentName} onOpenChat={openChat} />}
-        {tab === 'records' && <Records token={token} onOpenChat={openChat} />}
+        {tab === 'records' && <Records token={token} onOpenChat={openChat} liveIds={new Set(visitors.map((x) => x.id))} />}
         {tab === 'inquiries' && <Inquiries token={token} socket={socket} />}
       </main>
     </div>

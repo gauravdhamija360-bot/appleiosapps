@@ -245,28 +245,79 @@ export function createRouter(io) {
   });
 
   // ---------- Visitor records ----------
+  // Segments shared by the visitor list and its counts.
+  const SEGMENTS = {
+    leads: `EXISTS (SELECT 1 FROM inquiries i WHERE i.visitor_id = v.id)`,
+    chatted: `EXISTS (SELECT 1 FROM chat_sessions c JOIN chat_messages m ON m.session_id = c.id AND m.sender = 'visitor' WHERE c.visitor_id = v.id)`,
+    returning: `v.visits > 1`,
+    engaged: `v.engaged_sec >= 30`,
+    bounced: `v.engaged_sec < 5 AND v.page_views <= 1`,
+  };
+
   router.get('/admin/visitors', requireAgent, async (req, res) => {
     const q = String(req.query.q || '').trim().slice(0, 100);
     const limit = Math.min(Math.max(Number(req.query.limit) || 25, 1), 500);
     const offset = Math.max(Number(req.query.offset) || 0, 0);
     const params = [limit, offset];
-    let where = '';
+    const where = [];
     if (q) {
       params.push(`%${q}%`);
-      where = `WHERE v.ip ILIKE $3 OR v.city ILIKE $3 OR v.country ILIKE $3 OR v.region ILIKE $3 OR v.postal ILIKE $3
+      where.push(`(v.ip ILIKE $3 OR v.city ILIKE $3 OR v.country ILIKE $3 OR v.region ILIKE $3 OR v.postal ILIKE $3
                OR v.id ILIKE $3 OR v.timezone ILIKE $3 OR v.attribution::text ILIKE $3
-               OR EXISTS (SELECT 1 FROM chat_sessions c WHERE c.visitor_id = v.id AND (c.visitor_name ILIKE $3 OR c.visitor_email ILIKE $3))`;
+               OR EXISTS (SELECT 1 FROM chat_sessions c WHERE c.visitor_id = v.id AND (c.visitor_name ILIKE $3 OR c.visitor_email ILIKE $3)))`);
+    }
+    if (SEGMENTS[req.query.segment]) where.push(SEGMENTS[req.query.segment]);
+    if (['mobile', 'tablet', 'desktop'].includes(req.query.device)) { params.push(req.query.device); where.push(`v.device = $${params.length}`); }
+    if (req.query.zones) {
+      // Country filter: the client sends the time zones that belong to the chosen country.
+      const list = String(req.query.zones).split(',').map((z) => z.trim()).filter((z) => /^[A-Za-z0-9_+\-/]{2,60}$/.test(z)).slice(0, 80);
+      if (list.length) { params.push(list); where.push(`v.timezone = ANY($${params.length}::text[])`); }
     }
     const { rows } = await query(
       `SELECT v.*, count(*) OVER()::int AS total,
               (SELECT count(*)::int FROM chat_sessions c WHERE c.visitor_id = v.id) AS chats,
+              EXISTS (SELECT 1 FROM chat_sessions c JOIN chat_messages m ON m.session_id = c.id AND m.sender = 'visitor' WHERE c.visitor_id = v.id) AS chatted,
+              (SELECT count(*)::int FROM inquiries i WHERE i.visitor_id = v.id) AS quotes,
+              (SELECT round(avg(max_scroll))::int FROM visitor_pageviews p WHERE p.visitor_id = v.id) AS avg_scroll,
               (SELECT c.visitor_name FROM chat_sessions c WHERE c.visitor_id = v.id AND c.visitor_name IS NOT NULL ORDER BY c.created_at DESC LIMIT 1) AS name,
               (SELECT c.visitor_email FROM chat_sessions c WHERE c.visitor_id = v.id AND c.visitor_email IS NOT NULL ORDER BY c.created_at DESC LIMIT 1) AS email
-         FROM visitors v ${where}
+         FROM visitors v ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
         ORDER BY v.last_seen DESC LIMIT $1 OFFSET $2`,
       params,
     );
     res.json({ total: rows[0]?.total || 0, rows });
+  });
+
+  // Headline numbers, 14-day trends, segment counts and top time zones for the Visitor records header.
+  router.get('/admin/visitors/summary', requireAgent, async (req, res) => {
+    const tzWanted = String(req.query.tz || 'UTC').slice(0, 60);
+    const { rows: tzOk } = await query('SELECT 1 FROM pg_timezone_names WHERE name = $1', [tzWanted]);
+    const tz = tzOk.length ? tzWanted : 'UTC';
+    const seg = Object.entries(SEGMENTS).map(([k, cond]) => `(SELECT count(*) FROM visitors v WHERE ${cond})::int AS ${k}`).join(',\n');
+    const [totals, trend, devices, zones] = await Promise.all([
+      query(`SELECT (SELECT count(*) FROM visitors)::int AS total,
+                    (SELECT count(*) FROM visitors WHERE (first_seen AT TIME ZONE $1)::date = (now() AT TIME ZONE $1)::date)::int AS new_today,
+                    (SELECT COALESCE(round(avg(engaged_sec) FILTER (WHERE engaged_sec > 0)), 0) FROM visitors)::int AS avg_engaged,
+                    ${seg}`, [tz]),
+      query(`WITH d AS (SELECT generate_series((now() AT TIME ZONE $1)::date - 13, (now() AT TIME ZONE $1)::date, '1 day')::date AS day)
+             SELECT d.day,
+               (SELECT count(*) FROM visitors v WHERE (v.first_seen AT TIME ZONE $1)::date = d.day)::int AS visitors,
+               (SELECT count(DISTINCT p.visitor_id) FROM visitor_pageviews p WHERE (p.created_at AT TIME ZONE $1)::date = d.day
+                   AND EXISTS (SELECT 1 FROM visitors v WHERE v.id = p.visitor_id AND (v.first_seen AT TIME ZONE $1)::date < d.day))::int AS returning,
+               (SELECT COALESCE(round(avg(p.duration_sec) FILTER (WHERE p.duration_sec > 0)), 0) FROM visitor_pageviews p WHERE (p.created_at AT TIME ZONE $1)::date = d.day)::int AS engaged,
+               (SELECT count(*) FROM inquiries i WHERE (i.created_at AT TIME ZONE $1)::date = d.day)::int AS leads,
+               (SELECT count(DISTINCT c.visitor_id) FROM chat_sessions c JOIN chat_messages m ON m.session_id = c.id AND m.sender = 'visitor'
+                  WHERE (c.created_at AT TIME ZONE $1)::date = d.day)::int AS chats
+             FROM d ORDER BY d.day`, [tz]),
+      query(`SELECT COALESCE(device, 'desktop') AS device, count(*)::int AS n FROM visitors GROUP BY 1`),
+      query(`SELECT timezone, country_code, count(*)::int AS n FROM visitors GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 400`),
+    ]);
+    res.json({
+      ...totals.rows[0],
+      trend: trend.rows,
+      devices: Object.fromEntries(devices.rows.map((r) => [r.device, r.n])),
+      zones: zones.rows,
+    });
   });
 
   router.get('/admin/visitors/map', requireAgent, async (_req, res) => {
