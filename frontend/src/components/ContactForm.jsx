@@ -11,7 +11,7 @@ function validate(v) {
   if (v.name.trim().length < 2) e.name = 'Please enter your name';
   if (!/^\S+@\S+\.\S+$/.test(v.email)) e.email = 'Please enter a valid email';
   if (!v.appType) e.appType = 'Choose the kind of app';
-  if (v.message.trim().length < 10) e.message = 'Tell us a little more (at least 10 characters)';
+  if (v.message.trim().length < 10) e.message = 'Add a few words about your idea (at least 10 characters)';
   return e;
 }
 
@@ -23,6 +23,7 @@ export default function ContactForm() {
 
   const set = (k) => (e) => setValues({ ...values, [k]: e.target.value });
   const [prefilled, setPrefilled] = useState(false);
+  const [showMore, setShowMore] = useState(false);
 
   // The hero's quick-start buttons choose the app type here, then bring the visitor to the form.
   useEffect(() => {
@@ -131,26 +132,34 @@ export default function ContactForm() {
           ) : (
             <form id="quote-form" onSubmit={submit} onFocus={onFormFocus} noValidate>
               {prefilled && values.appType && (
-                <div className="form-prefill" role="status"><CheckCircle2 size={16} /> <span><strong>{values.appType}</strong> selected. Add your name, email and a line about your idea, and we'll send your free quote within 24 hours.</span></div>
+                <div className="form-prefill" role="status"><CheckCircle2 size={16} /> <span><strong>{values.appType}</strong> selected. Add your name, email and a line about your idea. That's it, and we'll send your free quote within 24 hours.</span></div>
               )}
               <div className="form-grid">
-                {Field({ name: 'name', label: 'Full name *', children: <input id="f-name" autoComplete="name" value={values.name} onChange={set('name')} /> })}
+                {Field({ name: 'name', label: 'Your name *', children: <input id="f-name" autoComplete="name" value={values.name} onChange={set('name')} /> })}
                 {Field({ name: 'email', label: 'Email *', children: <input id="f-email" type="email" autoComplete="email" value={values.email} onChange={set('email')} /> })}
-                {Field({ name: 'phone', label: 'Phone / WhatsApp', children: <input id="f-phone" type="tel" autoComplete="tel" value={values.phone} onChange={set('phone')} /> })}
-                {Field({ name: 'company', label: 'Company', children: <input id="f-company" autoComplete="organization" value={values.company} onChange={set('company')} /> })}
-                {Field({ name: 'appType', label: 'Type of app *', full: true, children: select('appType', appTypeOptions, 'Choose an app type…') })}
-                {Field({ name: 'engagement', label: 'How would you like to work?', children: select('engagement', engagementOptions, 'Select…') })}
-                {Field({ name: 'budget', label: 'Estimated budget', children: select('budget', budgetOptions, 'Select…') })}
-                {Field({ name: 'timeline', label: 'Timeline', full: true, children: select('timeline', timelineOptions, 'When do you want to launch?') })}
-                {Field({ name: 'message', label: 'Tell us about your app *', full: true, children: (
-                  <textarea id="f-message" placeholder="What should the app do? Who is it for? Any must-have features or apps you like?" value={values.message} onChange={set('message')} />
+                {Field({ name: 'appType', label: 'What do you want to build? *', full: true, children: select('appType', appTypeOptions, 'Choose an app type…') })}
+                {Field({ name: 'message', label: 'Your idea in a sentence or two *', full: true, children: (
+                  <textarea id="f-message" rows={3} placeholder="e.g. A shopping app for my clothing store with Apple Pay and order tracking." value={values.message} onChange={set('message')} />
                 ) })}
               </div>
+              {!showMore ? (
+                <button type="button" className="form-more" onClick={() => { setShowMore(true); track('form_more_details', { form_name: 'quote_request' }); }}>
+                  + Add phone, budget or timeline <span>(optional)</span>
+                </button>
+              ) : (
+                <div className="form-grid form-extra">
+                  {Field({ name: 'phone', label: 'Phone / WhatsApp', children: <input id="f-phone" type="tel" autoComplete="tel" value={values.phone} onChange={set('phone')} /> })}
+                  {Field({ name: 'company', label: 'Company', children: <input id="f-company" autoComplete="organization" value={values.company} onChange={set('company')} /> })}
+                  {Field({ name: 'budget', label: 'Estimated budget', children: select('budget', budgetOptions, 'Select…') })}
+                  {Field({ name: 'timeline', label: 'Timeline', children: select('timeline', timelineOptions, 'When do you want to launch?') })}
+                  {Field({ name: 'engagement', label: 'How would you like to work?', full: true, children: select('engagement', engagementOptions, 'Select…') })}
+                </div>
+              )}
               {state === 'error' && <div className="form-alert error" role="alert">{serverError}</div>}
               <div className="form-footer">
-                <small>We’ll only use your details to reply to you.</small>
-                <button className="btn btn-primary" disabled={state === 'sending'}>
-                  {state === 'sending' ? 'Sending…' : <>Send message <Send size={16} /></>}
+                <small>Free quote within 24 hours · We’ll only use your details to reply to you.</small>
+                <button className="btn hx-btn" disabled={state === 'sending'}>
+                  {state === 'sending' ? 'Sending…' : <>Get my free quote <Send size={16} /></>}
                 </button>
               </div>
             </form>

@@ -991,3 +991,10 @@ td select { border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px;
 .guide-table th, .guide-table td { font-size: 14.5px; }
 .guide-table thead th { font-size: 13px; }
 .guide-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 24px; }
+
+/* Short quote form: optional details behind a link */
+.form-more { margin: 14px 0 0; padding: 0; background: none; border: 0; color: #6d28d9; font-weight: 600; font-size: 14px; cursor: pointer; }
+.form-more span { color: var(--ink-3); font-weight: 400; }
+.form-more:hover { text-decoration: underline; }
+.form-extra { margin-top: 14px; padding-top: 14px; border-top: 1px dashed var(--line); animation: pop 0.3s ease; }
+.field textarea[rows="3"] { min-height: 92px; }
