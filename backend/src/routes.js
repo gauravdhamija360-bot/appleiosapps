@@ -71,17 +71,43 @@ export function createRouter(io) {
   });
 
   router.get('/admin/inquiries', requireAgent, async (req, res) => {
-    const status = req.query.status;
+    const status = ['new', 'contacted', 'quoted', 'won', 'lost'].includes(req.query.status) ? req.query.status : null;
     // Without limit/offset the console gets a plain array (older clients); with them, { total, rows }.
     const paged = req.query.limit !== undefined;
-    const limit = Math.min(Math.max(Number(req.query.limit) || 25, 1), 500);
+    const limit = paged ? Math.min(Math.max(Number(req.query.limit) || 25, 1), 500) : 500;
     const offset = Math.max(Number(req.query.offset) || 0, 0);
-    const { rows } = status
-      ? await query('SELECT *, count(*) OVER()::int AS total FROM inquiries WHERE status = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3', [status, paged ? limit : 500, offset])
-      : await query('SELECT *, count(*) OVER()::int AS total FROM inquiries ORDER BY created_at DESC LIMIT $1 OFFSET $2', [paged ? limit : 500, offset]);
+    const params = [limit, offset];
+    if (status) params.push(status);
+    const { rows } = await query(
+      `SELECT i.*, count(*) OVER()::int AS total, v.timezone, v.country, v.country_code, v.city, v.device, v.browser, v.os
+         FROM inquiries i LEFT JOIN visitors v ON v.id = i.visitor_id
+        ${status ? 'WHERE i.status = $3' : ''}
+        ORDER BY i.created_at DESC LIMIT $1 OFFSET $2`,
+      params,
+    );
     if (!paged) return res.json(rows);
-    const total = rows[0]?.total ?? (offset ? (await query('SELECT count(*)::int AS n FROM inquiries' + (status ? ' WHERE status = $1' : ''), status ? [status] : [])).rows[0].n : 0);
-    res.json({ total, rows });
+    res.json({ total: rows[0]?.total ?? 0, rows });
+  });
+
+  // Counts per status and a 14-day trend for the Quote requests header.
+  router.get('/admin/inquiries/summary', requireAgent, async (req, res) => {
+    const tzWanted = String(req.query.tz || 'UTC').slice(0, 60);
+    const { rows: tzOk } = await query('SELECT 1 FROM pg_timezone_names WHERE name = $1', [tzWanted]);
+    const tz = tzOk.length ? tzWanted : 'UTC';
+    const [counts, trend] = await Promise.all([
+      query(`SELECT count(*)::int AS total,
+                    count(*) FILTER (WHERE status = 'new')::int AS new,
+                    count(*) FILTER (WHERE status = 'contacted')::int AS contacted,
+                    count(*) FILTER (WHERE status = 'quoted')::int AS quoted,
+                    count(*) FILTER (WHERE status = 'won')::int AS won,
+                    count(*) FILTER (WHERE status = 'lost')::int AS lost,
+                    count(*) FILTER (WHERE (created_at AT TIME ZONE $1)::date = (now() AT TIME ZONE $1)::date)::int AS today
+               FROM inquiries`, [tz]),
+      query(`WITH d AS (SELECT generate_series((now() AT TIME ZONE $1)::date - 13, (now() AT TIME ZONE $1)::date, '1 day')::date AS day)
+             SELECT d.day, (SELECT count(*) FROM inquiries i WHERE (i.created_at AT TIME ZONE $1)::date = d.day)::int AS n
+               FROM d ORDER BY d.day`, [tz]),
+    ]);
+    res.json({ ...counts.rows[0], trend: trend.rows.map((r) => r.n) });
   });
 
   const inquiryUpdate = z.object({

@@ -76,18 +76,39 @@ function useWidth() {
 }
 
 /* ---------- Stat tile ---------- */
-function Stat({ label, value, prev, hero, format = fmt, note }) {
+const TILE_GRADS = {
+  violet: 'linear-gradient(135deg, #7c3aed, #4f46e5)', teal: 'linear-gradient(135deg, #0f766e, #0284c7)',
+  pink: 'linear-gradient(135deg, #be185d, #7c3aed)', blue: 'linear-gradient(135deg, #1d4ed8, #7c3aed)',
+  green: 'linear-gradient(135deg, #047857, #0f766e)', amber: 'linear-gradient(135deg, #b45309, #be123c)',
+  sky: 'linear-gradient(135deg, #0369a1, #4f46e5)', slate: 'linear-gradient(135deg, #334155, #1e293b)',
+};
+
+/** Little white trend line for a colour tile. */
+function TileSpark({ values = [] }) {
+  if (values.length < 2) return null;
+  const w = 120; const h = 34;
+  const max = Math.max(1, ...values);
+  const pts = values.map((v, i) => `${(i / (values.length - 1)) * w},${h - 3 - (v / max) * (h - 6)}`).join(' ');
+  return (
+    <svg className="vr-spark" width={w} height={h} viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" aria-hidden="true">
+      <polygon points={`0,${h} ${pts} ${w},${h}`} fill="rgba(255,255,255,0.18)" />
+      <polyline points={pts} fill="none" stroke="#fff" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+    </svg>
+  );
+}
+
+/* ---------- Colour stat tile ---------- */
+function Stat({ label, value, prev, format = fmt, note, icon, grad = 'violet', spark }) {
   const delta = prev ? Math.round(((value - prev) / prev) * 100) : null;
   return (
-    <div className={`an-stat${hero ? ' hero' : ''}`}>
-      <span>{label}</span>
+    <div className="vr-tile an-tile" style={{ background: TILE_GRADS[grad] }}>
+      <span className="vr-tile-label"><span aria-hidden="true">{icon}</span> {label}</span>
       <strong>{format(value)}</strong>
       {delta !== null && delta !== 0 && (
-        <small className={delta > 0 ? 'up' : 'down'}>
-          {delta > 0 ? <ArrowUpRight size={13} /> : <ArrowDownRight size={13} />}{Math.abs(delta)}% vs previous period
-        </small>
+        <small className="an-delta">{delta > 0 ? <ArrowUpRight size={13} /> : <ArrowDownRight size={13} />}{delta > 0 ? '+' : '−'}{Math.abs(delta)}% vs previous period</small>
       )}
-      {note ? <small className="flat">{note}</small> : (delta === 0 || delta === null) && <small className="flat">{prev ? 'Same as previous period' : 'No earlier data to compare'}</small>}
+      {note ? <small>{note}</small> : (delta === 0 || delta === null) && <small>{prev ? 'Same as previous period' : 'No earlier data to compare'}</small>}
+      <TileSpark values={spark} />
     </div>
   );
 }
@@ -259,9 +280,16 @@ function Funnel({ steps }) {
   );
 }
 
+const CARD_ICONS = {
+  'Visitors over time': '📈', 'Page views over time': '📄', 'Chats and quote requests': '💬', 'Visitor journey': '🧭', Devices: '📲',
+  'Where visitors come from': '🧲', 'Most viewed pages': '🔥', 'Landing pages': '🛬', 'Visitor regions': '🌍', Browsers: '🧭',
+  'Operating systems': '💻', 'Busiest days and hours': '🗓️', 'Engaged time over time': '⚡', 'Actions over time': '👆',
+  'How long visitors stay': '⏳', 'How far visitors scroll': '📜', 'Time spent on each page': '⏱️', 'What visitors do': '🎬',
+  'Most clicked buttons, menu items and FAQs': '🖱️', 'Sections reached': '🧩',
+};
 const Card = ({ title, subtitle, children, wide }) => (
   <section className={`an-card${wide ? ' wide' : ''}`}>
-    <header><h3>{title}</h3>{subtitle && <p>{subtitle}</p>}</header>
+    <header><h3><span className="an-ico" aria-hidden="true">{CARD_ICONS[title] || '📊'}</span>{title}</h3>{subtitle && <p>{subtitle}</p>}</header>
     {children}
   </section>
 );
@@ -302,12 +330,12 @@ export default function Analytics({ token, api, liveCount }) {
       {!data ? <div className="an-loading">Loading analytics…</div> : (
         <>
           <div className="an-stats">
-            <div className="an-stat live"><span><i className="pulse" /> On the site right now</span><strong>{liveCount}</strong><small className="flat">Live, updates every few seconds</small></div>
-            <Stat label="Visitors" value={t.visitors} prev={p.visitors} hero />
-            <Stat label="New visitors" value={t.new_visitors} prev={p.new_visitors} />
-            <Stat label="Page views" value={t.pageviews} prev={p.pageviews} />
-            <Stat label="Chats started" value={t.chats} prev={p.chats} />
-            <Stat label="Quote requests" value={t.quotes} prev={p.quotes} />
+            <div className="vr-tile an-tile" style={{ background: TILE_GRADS.green }}><span className="vr-tile-label"><i className="pulse" /> On the site right now</span><strong>{liveCount}</strong><small>Live, updates every few seconds</small></div>
+            <Stat icon="👥" label="Visitors" value={t.visitors} prev={p.visitors} grad="violet" spark={data.series.map((d) => d.visitors)} />
+            <Stat icon="✨" label="New visitors" value={t.new_visitors} prev={p.new_visitors} grad="sky" spark={data.series.map((d) => d.new_visitors)} />
+            <Stat icon="📄" label="Page views" value={t.pageviews} prev={p.pageviews} grad="teal" spark={data.series.map((d) => d.pageviews)} />
+            <Stat icon="💬" label="Chats started" value={t.chats} prev={p.chats} grad="blue" spark={data.series.map((d) => d.chats)} />
+            <Stat icon="🎯" label="Quote requests" value={t.quotes} prev={p.quotes} grad="pink" spark={data.series.map((d) => d.quotes)} />
           </div>
 
           <div className="an-grid">
@@ -362,10 +390,10 @@ export default function Analytics({ token, api, liveCount }) {
           <h2 className="an-section-title">Engagement & actions</h2>
           <p className="an-section-sub">Time counts only while the page is open in front of the visitor and they are active (moving, scrolling, tapping or typing in the last minute).</p>
           <div className="an-stats">
-            <Stat label="Avg. engaged time per visitor" value={data.engagement.avg_visitor_sec} format={dur} hero note={`Median ${dur(data.engagement.median_visitor_sec)}`} />
-            <Stat label="Avg. time on a page" value={data.engagement.avg_page_sec} format={dur} note="Per page view" />
-            <Stat label="Avg. scroll depth" value={data.engagement.avg_scroll} format={(v) => `${v}%`} note="How far down pages are read" />
-            <Stat label="Actions taken" value={data.engagement.actions} note="Clicks, chats, forms, FAQ opens…" />
+            <Stat icon="⚡" label="Avg. engaged time per visitor" value={data.engagement.avg_visitor_sec} format={dur} grad="pink" note={`Median ${dur(data.engagement.median_visitor_sec)}`} spark={data.engageSeries.map((d) => d.avg_engaged)} />
+            <Stat icon="⏱️" label="Avg. time on a page" value={data.engagement.avg_page_sec} format={dur} grad="violet" note="Per page view" />
+            <Stat icon="📜" label="Avg. scroll depth" value={data.engagement.avg_scroll} format={(v) => `${v}%`} grad="teal" note="How far down pages are read" />
+            <Stat icon="👆" label="Actions taken" value={data.engagement.actions} grad="amber" note="Clicks, chats, forms, FAQ opens…" spark={data.engageSeries.map((d) => d.actions)} />
           </div>
           <div className="an-grid">
             <Card title="Engaged time over time" subtitle="Average active time per visitor in each period">

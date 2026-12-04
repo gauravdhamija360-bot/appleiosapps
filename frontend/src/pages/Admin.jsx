@@ -98,6 +98,30 @@ function StatusBadges({ v, live }) {
   );
 }
 
+/** Colour headline tile used across the console. */
+export const GRADS = {
+  violet: 'linear-gradient(135deg, #7c3aed, #4f46e5)',
+  teal: 'linear-gradient(135deg, #0f766e, #0284c7)',
+  pink: 'linear-gradient(135deg, #be185d, #7c3aed)',
+  blue: 'linear-gradient(135deg, #1d4ed8, #7c3aed)',
+  green: 'linear-gradient(135deg, #047857, #0f766e)',
+  amber: 'linear-gradient(135deg, #b45309, #be123c)',
+  slate: 'linear-gradient(135deg, #334155, #1e293b)',
+  sky: 'linear-gradient(135deg, #0369a1, #4f46e5)',
+};
+function GradTile({ icon, label, value, sub, spark, grad = 'violet', note, active, onClick, pulse }) {
+  const Tag = onClick ? 'button' : 'div';
+  return (
+    <Tag className={`vr-tile${onClick ? ' clickable' : ''}${active ? ' active' : ''}`} style={{ background: GRADS[grad] || grad }} onClick={onClick}>
+      <span className="vr-tile-label">{pulse ? <i className="pulse" /> : <span aria-hidden="true">{icon}</span>} {label}</span>
+      <strong>{value}</strong>
+      {sub && <small>{sub}</small>}
+      {spark && <Spark values={spark} />}
+      {note && <span className="vr-tile-note">{note}</span>}
+    </Tag>
+  );
+}
+
 /** Tiny trend line for the colour tiles (white on the gradient). */
 function Spark({ values }) {
   const w = 120; const h = 36;
@@ -279,15 +303,21 @@ function Chats({ token, socket, focusId, agentName, onlineSessions }) {
         </div>
         {sessions.length === 0 && <div className="empty" style={{ height: 200 }}>No {filter} conversations yet.</div>}
         {sessions.slice(chatPage * chatSize, (chatPage + 1) * chatSize).map((s) => (
-          <div key={s.id} className={`inbox-item${s.id === activeId ? ' active' : ''}`} onClick={() => setActiveId(s.id)}>
-            <div className="row">
-              <strong>{s.visitor_name || s.visitor_email || `Visitor ${s.id.slice(0, 5)}`}{onlineSessions?.has(s.id) && <span className="online-tag"> · on site</span>}</strong>
-              <span className={`mode ${s.mode}`}>{s.mode === 'bot' ? 'AI' : s.mode === 'waiting' ? 'Needs human' : s.agent_name || 'Agent'}</span>
-            </div>
-            <p>{s.last_message}</p>
-            <div className="row">
-              <small>{time(s.updated_at)}</small>
-              {s.unread_count > 0 && s.id !== activeId && <span className="count">{s.unread_count}</span>}
+          <div key={s.id} className={`inbox-item ci${s.id === activeId ? ' active' : ''}${s.mode === 'waiting' ? ' waiting' : ''}`} onClick={() => setActiveId(s.id)}>
+            <Avatar v={{ id: s.visitor_id || s.id, name: s.visitor_name || s.visitor_email }} size={40} />
+            <div className="ci-main">
+              <div className="row">
+                <strong>{s.visitor_name || s.visitor_email || `Visitor ${s.id.slice(0, 5)}`}</strong>
+                <small>{time(s.updated_at)}</small>
+              </div>
+              <p>{s.last_message}</p>
+              <div className="row">
+                <span className="ci-meta">{countryOf(s)?.flag || '🌐'} {onlineSessions?.has(s.id) ? <b className="ci-on"><i className="pulse" /> On site</b> : countryOf(s)?.name || ''}</span>
+                <span className="ci-right">
+                  <span className={`mode ${s.mode}`}>{s.mode === 'bot' ? '🤖 AI' : s.mode === 'waiting' ? '🙋 Needs human' : `👤 ${s.agent_name || 'Agent'}`}</span>
+                  {s.unread_count > 0 && s.id !== activeId && <span className="count">{s.unread_count}</span>}
+                </span>
+              </div>
             </div>
           </div>
         ))}
@@ -295,14 +325,20 @@ function Chats({ token, socket, focusId, agentName, onlineSessions }) {
       </div>
       <div className="convo">
         {!active ? (
-          <div className="empty"><div><MessagesSquare size={40} style={{ margin: '0 auto 10px' }} />Select a conversation to view it.<br />The AI assistant answers visitors until you join.</div></div>
+          <div className="empty cv-empty"><div><span className="cv-empty-icon">💬</span><strong>Select a conversation</strong><br />The AI assistant answers visitors until you join.</div></div>
         ) : (
           <>
-            <div className="convo-head">
-              <div>
-                <strong>{active.visitor_name || 'Anonymous visitor'}</strong>
-                <div style={{ fontSize: 13, color: 'var(--ink-2)' }}>{active.visitor_email || 'No email yet'} · started {time(active.created_at)} · source: {sourceLabel(active.attribution)}</div>
-                <div style={{ fontSize: 13, color: 'var(--ink-2)' }}><MapPin size={12} style={{ display: "inline", verticalAlign: -1 }} /> {place(active)}{active.ip && ` · IP ${active.ip}`}{deviceLine(active) && ` · ${deviceLine(active)}`}</div>
+            <div className="convo-head cv-hero">
+              <Avatar v={{ id: active.visitor_id || active.id, name: active.visitor_name || active.visitor_email }} size={48} />
+              <div className="cv-who">
+                <strong>{active.visitor_name || 'Anonymous visitor'} <span className={`mode ${active.mode}`}>{active.mode === 'bot' ? '🤖 AI is replying' : active.mode === 'waiting' ? '🙋 Wants a human' : `👤 ${active.agent_name || 'Team'} is chatting`}</span></strong>
+                <span>{place(active)} · {active.visitor_email || 'No email yet'}</span>
+                <span className="cv-facts">
+                  <SourceBadge a={active.attribution} />
+                  {deviceLine(active) && <span className="cv-fact"><DeviceIcon d={active.device} /> {deviceLine(active)}</span>}
+                  {active.ip && <span className="cv-fact">IP {active.ip}</span>}
+                  <span className="cv-fact">Started {time(active.created_at)}</span>
+                </span>
               </div>
               <span className="spacer" />
               {active.mode !== 'agent' && active.status === 'open' && <button className="btn btn-primary btn-sm" onClick={() => emit('agent:join')}><UserPlus size={14} /> Join chat</button>}
@@ -319,7 +355,7 @@ function Chats({ token, socket, focusId, agentName, onlineSessions }) {
                 <div key={m.id} style={{ display: 'contents' }}>
                   {m.sender !== 'system' && <div className={`msg-meta${m.sender === 'visitor' ? '' : ' right'}`}>{m.sender === 'visitor' ? 'Visitor' : m.sender === 'bot' ? 'AI assistant' : m.agent_name}</div>}
                   {/* In the console, team/AI messages sit on the right, visitor on the left. */}
-                  <div className={`msg ${m.sender === 'visitor' ? 'agent' : m.sender === 'system' ? 'system' : 'visitor'}`} style={m.sender === 'bot' ? { background: '#8944ab' } : undefined}>{m.body}</div>
+                  <div className={`msg ${m.sender === 'visitor' ? 'agent' : m.sender === 'system' ? 'system' : 'visitor'} by-${m.sender}`}>{m.body}</div>
                 </div>
               ))}
               {visitorTyping && <div className="typing"><i /><i /><i /></div>}
@@ -387,7 +423,7 @@ function Visitors({ socket, visitors, agentName, onOpenChat }) {
           <small>{count((v) => v.visible)} looking at it now · {count((v) => !v.visible)} in a background tab</small>
         </div>
         <div className="live-block">
-          <span className="live-label">Devices</span>
+          <span className="live-label">📲 Devices</span>
           {visitors.length ? (
             <>
               <div className="live-seg">{devices.filter((x) => x.n).map((x) => <i key={x.d} style={{ flexGrow: x.n, background: DEV_COLORS[x.d] }} title={`${x.d}: ${x.n}`} />)}</div>
@@ -395,8 +431,8 @@ function Visitors({ socket, visitors, agentName, onOpenChat }) {
             </>
           ) : <small className="muted">—</small>}
         </div>
-        <div className="live-block">
-          <span className="live-label">Chat</span>
+        <div className="live-block live-chat-tile">
+          <span className="live-label">💬 Chat right now</span>
           <div className="live-chips">
             <span className="mode bot">{count((v) => v.chat?.mode === 'bot' && v.chat?.status === 'open')} with AI</span>
             <span className="mode waiting">{count((v) => v.chat?.mode === 'waiting')} want a human</span>
@@ -404,7 +440,7 @@ function Visitors({ socket, visitors, agentName, onOpenChat }) {
           </div>
         </div>
         <div className="live-block">
-          <span className="live-label">Top pages right now</span>
+          <span className="live-label">🔥 Top pages right now</span>
           {topPages.length ? <ol className="live-top">{topPages.map(([t, n]) => <li key={t}><span>{t}</span><strong>{n}</strong></li>)}</ol> : <small className="muted">—</small>}
         </div>
       </div>
@@ -417,7 +453,7 @@ function Visitors({ socket, visitors, agentName, onOpenChat }) {
           {visitors.slice(shownPage * liveSize, (shownPage + 1) * liveSize).map((v) => (
             <article key={v.id} className={`live-card${v.chat?.mode === 'waiting' ? ' needs' : ''}${v.visible ? '' : ' idle'}`}>
               <header>
-                <span className={`live-avatar ${v.device}`}><DeviceIcon d={v.device} /></span>
+                <span className="live-av"><Avatar v={{ id: v.id, name: v.chat?.visitor_name || v.chat?.visitor_email }} size={42} /><span className={`live-dev ${v.device}`}><DeviceIcon d={v.device} /></span></span>
                 <div className="live-who">
                   <strong>{v.chat?.visitor_name || v.chat?.visitor_email || `Visitor ${v.id.slice(0, 5)}`}</strong>
                   <small><i className={v.visible ? 'pulse' : 'dot-idle'} />{v.visible ? 'Active now' : 'Background tab'} · {ago(v.firstSeen)} on site</small>
@@ -438,7 +474,7 @@ function Visitors({ socket, visitors, agentName, onOpenChat }) {
               )}
               <dl className="live-facts">
                 <div><dt>Location</dt><dd>{place(v)}</dd></div>
-                <div><dt>Source</dt><dd>{v.source || '(direct)'}</dd></div>
+                <div><dt>Source</dt><dd><SourceBadge a={v.attribution || { source: (v.source || '').split(' / ')[0], medium: (v.source || '').split(' / ')[1] }} /></dd></div>
                 <div><dt>Device</dt><dd>{[v.browser, v.os].filter(Boolean).join(' · ') || '—'}</dd></div>
                 <div><dt>IP</dt><dd>{v.ip || '—'}</dd></div>
               </dl>
@@ -785,50 +821,92 @@ function Records({ token, onOpenChat, liveIds }) {
 }
 
 const STATUSES = ['new', 'contacted', 'quoted', 'won', 'lost'];
+const STATUS_LOOK = {
+  new: ['🆕 New', 'blue'], contacted: ['📞 Contacted', 'teal'], quoted: ['📄 Quoted', 'pink'], won: ['🏆 Won', 'green'], lost: ['✖ Lost', 'slate'],
+};
 
 function Inquiries({ token, socket }) {
   const [rows, setRows] = useState([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(0);
+  const [status, setStatus] = useState('');
+  const [sum, setSum] = useState(null);
+  const [open, setOpen] = useState(null);
   const [size, setSize] = usePageSize('quotes', 25);
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const loadSum = useCallback(() => api(`/admin/inquiries/summary?tz=${encodeURIComponent(tz)}`, token).then(setSum).catch(() => {}), [token, tz]);
+  useEffect(() => { loadSum(); }, [loadSum]);
   useEffect(() => {
-    api(`/admin/inquiries?limit=${size}&offset=${page * size}`, token).then((d) => {
+    api(`/admin/inquiries?limit=${size}&offset=${page * size}${status ? `&status=${status}` : ''}`, token).then((d) => {
       if (!d.rows.length && page > 0) return setPage(page - 1);
       setRows(d.rows); setTotal(d.total);
     });
-  }, [token, page, size]);
+  }, [token, page, size, status]);
   useEffect(() => {
     if (!socket) return;
-    const onNew = (r) => { setTotal((t) => t + 1); if (page === 0) setRows((p) => [r, ...p].slice(0, size)); };
+    const onNew = (r) => { loadSum(); if (!status || status === 'new') { setTotal((t) => t + 1); if (page === 0) setRows((p) => [r, ...p].slice(0, size)); } };
     socket.on('inquiry:new', onNew);
     return () => socket.off('inquiry:new', onNew);
-  }, [socket, page, size]);
+  }, [socket, page, size, status, loadSum]);
 
-  const update = async (id, status) => {
-    const updated = await api(`/admin/inquiries/${id}`, token, { method: 'PATCH', body: JSON.stringify({ status }) });
-    setRows((p) => p.map((r) => (r.id === id ? updated : r)));
+  const update = async (id, next) => {
+    const updated = await api(`/admin/inquiries/${id}`, token, { method: 'PATCH', body: JSON.stringify({ status: next }) });
+    setRows((p) => p.map((r) => (r.id === id ? { ...r, ...updated } : r)));
+    loadSum();
   };
+  const pick = (k) => { setStatus(k); setPage(0); };
+  const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
 
   return (
-    <div className="table-wrap">
-      <table>
-        <thead><tr><th>Received</th><th>Client</th><th>App</th><th>Engagement / budget / timeline</th><th>Message</th><th>Source</th><th>Status</th></tr></thead>
-        <tbody>
-          {rows.length === 0 && <tr><td colSpan={7} className="empty" style={{ height: 160 }}>No inquiries yet.</td></tr>}
-          {rows.map((r) => (
-            <tr key={r.id}>
-              <td style={{ whiteSpace: 'nowrap' }}>{time(r.created_at)}</td>
-              <td><strong>{r.name}</strong><br /><a href={`mailto:${r.email}`}>{r.email}</a>{r.phone && <><br />{r.phone}</>}{r.company && <><br /><small>{r.company}</small></>}</td>
-              <td>{r.app_type}</td>
-              <td>{[r.engagement, r.budget, r.timeline].filter(Boolean).join(' · ') || '—'}</td>
-              <td><div className="msgcell">{r.message}</div></td>
-              <td title={r.attribution?.referrer || ''}>{sourceLabel(r.attribution)}</td>
-              <td><select value={r.status} onChange={(e) => update(r.id, e.target.value)}>{STATUSES.map((s) => <option key={s}>{s}</option>)}</select></td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <Pager total={total} page={page} size={size} onPage={setPage} onSize={setSize} noun="quote requests" />
+    <div className="vr">
+      <div className="vr-tiles q-tiles">
+        <GradTile icon="📥" label="All quote requests" value={sum?.total ?? '–'} sub={`+${sum?.today ?? 0} today`} spark={sum?.trend} grad="violet" note="Last 14 days" active={!status} onClick={() => pick('')} />
+        {STATUSES.map((k) => (
+          <GradTile key={k} icon={STATUS_LOOK[k][0].split(' ')[0]} label={STATUS_LOOK[k][0].replace(/^\S+\s/, '')} value={sum?.[k] ?? '–'}
+            sub={k === 'won' ? `${pct(sum?.won, sum?.total)}% win rate` : `${pct(sum?.[k], sum?.total)}% of all`} grad={STATUS_LOOK[k][1]}
+            active={status === k} onClick={() => pick(status === k ? '' : k)} />
+        ))}
+      </div>
+      <div className="vr-list">
+        <div className="vr-toolbar q-toolbar">
+          <strong>{status ? STATUS_LOOK[status][0] : '📥 All quote requests'}</strong>
+          <small>{total} {total === 1 ? 'request' : 'requests'}{status && <button className="q-clear" onClick={() => pick('')}>Show all ✕</button>}</small>
+        </div>
+        <div className="q-list">
+          {rows.length === 0 && <div className="empty" style={{ height: 160 }}>No quote requests here yet.</div>}
+          {rows.map((r) => {
+            const c = countryOf(r);
+            return (
+              <article key={r.id} className={`q-card st-${r.status}`}>
+                <div className="q-head">
+                  <Avatar v={{ id: r.visitor_id || String(r.id), name: r.name }} size={44} />
+                  <div className="q-who">
+                    <strong>{r.name}{r.company && <span> · {r.company}</span>}</strong>
+                    <span><a href={`mailto:${r.email}`}>{r.email}</a>{r.phone && <> · <a href={`tel:${r.phone.replace(/[^+\d]/g, '')}`}>{r.phone}</a></>}</span>
+                  </div>
+                  <div className="q-status">
+                    <select className={`q-pill st-${r.status}`} value={r.status} onChange={(e) => update(r.id, e.target.value)} aria-label="Status">
+                      {STATUSES.map((k) => <option key={k} value={k}>{STATUS_LOOK[k][0]}</option>)}
+                    </select>
+                    <small>{time(r.created_at)}</small>
+                  </div>
+                </div>
+                <div className="q-chips">
+                  <span className="q-chip app">📱 {r.app_type}</span>
+                  {r.budget && <span className="q-chip">💵 {r.budget}</span>}
+                  {r.timeline && <span className="q-chip">⏱ {r.timeline}</span>}
+                  {r.engagement && <span className="q-chip">🤝 {r.engagement}</span>}
+                  <SourceBadge a={r.attribution} />
+                  {c && <span className="q-chip">{c.flag} {c.name}</span>}
+                  {r.device && <span className="q-chip"><DeviceIcon d={r.device} /> {r.device}</span>}
+                </div>
+                <p className={`q-msg${open === r.id ? ' open' : ''}`} onClick={() => setOpen(open === r.id ? null : r.id)} title="Click to expand">{r.message}</p>
+              </article>
+            );
+          })}
+        </div>
+        <Pager total={total} page={page} size={size} onPage={setPage} onSize={setSize} noun="quote requests" />
+      </div>
     </div>
   );
 }
@@ -904,13 +982,14 @@ export default function Admin() {
         <button className="btn btn-sm" style={{ background: '#f2f2f7' }} onClick={logout}><LogOut size={14} /> Sign out</button>
       </div>
       <main className="admin-main">
-        {(tab === 'chats' || tab === 'inquiries') && <div className="admin-stats">
-          <div className="admin-stat"><span>Visitors on site now</span><strong>{visitors.length}</strong></div>
-          <div className="admin-stat"><span>Open chats</span><strong>{stats?.open_chats ?? '–'}</strong></div>
-          <div className="admin-stat"><span>Waiting for a human</span><strong>{stats?.waiting_chats ?? '–'}</strong></div>
-          <div className="admin-stat"><span>New quote requests</span><strong>{stats?.new_inquiries ?? '–'}</strong></div>
-          <div className="admin-stat"><span>Total quote requests</span><strong>{stats?.total_inquiries ?? '–'}</strong></div>
-        </div>}
+        {tab === 'chats' && (
+          <div className="vr-tiles c-tiles">
+            <GradTile pulse label="On the site now" value={visitors.length} sub={`${visitors.filter((v) => v.inChat).length} in a chat right now`} grad="green" />
+            <GradTile icon="💬" label="Open chats" value={stats?.open_chats ?? '–'} sub="AI or team replying" grad="violet" />
+            <GradTile icon="🙋" label="Waiting for a human" value={stats?.waiting_chats ?? '–'} sub={stats?.waiting_chats ? 'Join them now' : 'Nobody waiting'} grad={stats?.waiting_chats ? 'amber' : 'slate'} />
+            <GradTile icon="📥" label="New quote requests" value={stats?.new_inquiries ?? '–'} sub={`${stats?.total_inquiries ?? 0} in total`} grad="sky" onClick={() => setTab('inquiries')} />
+          </div>
+        )}
         {tab === 'analytics' && <Analytics token={token} api={api} liveCount={visitors.length} />}
         {tab === 'chats' && <Chats token={token} socket={socket} focusId={focusChat} agentName={agentName} onlineSessions={new Set(visitors.filter((v) => v.inChat).map((v) => v.chatSessionId))} />}
         {tab === 'visitors' && <Visitors socket={socket} visitors={visitors} agentName={agentName} onOpenChat={openChat} />}
