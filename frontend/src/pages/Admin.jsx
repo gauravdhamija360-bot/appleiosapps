@@ -377,7 +377,10 @@ function Visitors({ socket, visitors, agentName, onOpenChat }) {
                     </div>
                   </div>
                 ) : v.chat && v.chat.status === 'open' ? (
-                  <button className="btn btn-primary btn-sm" onClick={() => onOpenChat(v.chat.id)}><MessagesSquare size={13} /> Open chat</button>
+                  <div className="live-actions">
+                    <button className="btn btn-primary btn-sm" onClick={() => onOpenChat(v.chat.id)}><MessagesSquare size={13} /> Open chat</button>
+                    {v.invitePending && <small className="invite-wait">⏳ Invite waiting. They'll see it when they {v.visible ? 'load the next page' : 'return to the tab'}.</small>}
+                  </div>
                 ) : (
                   <button className="btn btn-secondary btn-sm" onClick={() => startInvite(v)}><UserPlus size={13} /> Start chat as a human</button>
                 )}

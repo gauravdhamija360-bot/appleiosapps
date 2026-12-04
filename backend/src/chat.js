@@ -10,7 +10,11 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const room = (id) => `session:${id}`;
 const clean = (value, max) => String(value ?? '').trim().slice(0, max);
 
-const VISITOR_TTL_MS = 45_000; // a visitor drops off the live list this long after their last heartbeat
+// A visitor drops off the live list this long after their last heartbeat. Background tabs are given longer,
+// because browsers slow their timers to about once a minute.
+const VISITOR_TTL_MS = 45_000;
+const HIDDEN_VISITOR_TTL_MS = 180_000;
+const INVITE_TTL_MS = 30 * 60_000; // an unanswered "Start chat" invite waits this long for the visitor to come back
 
 /** Attaches live chat to socket.io and returns an Express router for visitor presence. */
 export function attachChat(io) {
@@ -35,7 +39,7 @@ export function attachChat(io) {
       );
       for (const r of rows) sessions.set(r.id, r);
     }
-    return list.map(({ userAgent, attribution, leaveTimer, pvId, pvBase, pvSeconds, ...v }) => ({ ...v, ...(v.geo || {}), chat: sessions.get(v.chatSessionId) || null, inChat: Boolean(visitorSockets.get(v.chatSessionId)) }));
+    return list.map(({ userAgent, attribution, leaveTimer, inviteLock, pvId, pvBase, pvSeconds, ...v }) => ({ ...v, ...(v.geo || {}), chat: sessions.get(v.chatSessionId) || null, inChat: Boolean(visitorSockets.get(v.chatSessionId)), invitePending: invites.has(v.id) }));
   }
 
   let visitorsTimer = null;
@@ -48,9 +52,13 @@ export function attachChat(io) {
   };
 
   setInterval(() => {
-    const cutoff = Date.now() - VISITOR_TTL_MS;
+    const now = Date.now();
     let changed = false;
-    for (const [id, v] of visitors) if (v.lastSeen < cutoff) { visitors.delete(id); invites.delete(id); changed = true; }
+    for (const [id, v] of visitors) {
+      if (now - v.lastSeen > (v.visible ? VISITOR_TTL_MS : HIDDEN_VISITOR_TTL_MS)) { visitors.delete(id); changed = true; }
+    }
+    // Pending invites survive the visitor briefly dropping off the list, so they still see it when they come back.
+    for (const [id, inv] of invites) if (now - inv.at > INVITE_TTL_MS) invites.delete(id);
     if (changed) broadcastVisitors();
   }, 10_000).unref();
 
@@ -151,8 +159,25 @@ export function attachChat(io) {
         const v = visitors.get(String(visitorId));
         if (!v) return ack({ error: 'This visitor has left the site.' });
         if (!text) return ack({ error: 'Write a message first.' });
+        // One invite at a time per visitor, so a double-click can't open two chats.
+        while (v.inviteLock) await v.inviteLock;
+        let release;
+        v.inviteLock = new Promise((r) => { release = r; });
+        try {
         let session = v.chatSessionId ? await getSession(v.chatSessionId) : null;
         if (!session) {
+          // The visitor may have dropped off the list and come back: reuse their most recent open chat.
+          const { rows: recent } = await query(
+            `SELECT id FROM chat_sessions WHERE visitor_id = $1 AND status = 'open' AND created_at > now() - interval '7 days'
+              ORDER BY updated_at DESC LIMIT 1`,
+            [v.id],
+          );
+          if (recent[0]) { session = await getSession(recent[0].id); v.chatSessionId = session.id; }
+        }
+        if (session) {
+          if (session.status === 'closed') await query(`UPDATE chat_sessions SET status = 'open' WHERE id = $1`, [session.id]);
+          await joinSession(session.id);
+        } else {
           const { rows } = await query(
             `INSERT INTO chat_sessions (mode, agent_id, attribution, visitor_id, ip) VALUES ('agent', $1, $2, $3, $4) RETURNING id`,
             [agent.sub, v.attribution || null, v.id, v.ip || null],
@@ -160,14 +185,15 @@ export function attachChat(io) {
           session = await getSession(rows[0].id);
           v.chatSessionId = session.id;
           await addMessage(session.id, 'system', `${agent.name} from our team has joined. You're now chatting with a real person.`);
-        } else {
-          if (session.status === 'closed') await query(`UPDATE chat_sessions SET status = 'open' WHERE id = $1`, [session.id]);
-          await joinSession(session.id);
         }
         await addMessage(session.id, 'agent', text, agent.name);
-        invites.set(v.id, { sessionId: session.id, agentName: agent.name, body: text });
+        invites.set(v.id, { sessionId: session.id, agentName: agent.name, body: text, at: Date.now() });
         broadcastVisitors();
-        ack({ ok: true, sessionId: session.id });
+        ack({ ok: true, sessionId: session.id, waiting: !v.visible });
+        } finally {
+          v.inviteLock = null;
+          release();
+        }
       });
 
       on('agent:watch', async ({ sessionId }, ack) => {
@@ -420,8 +446,9 @@ export function attachChat(io) {
     v.engagedSeconds = Number(b.engagedSeconds) || 0;
     v.scroll = Number(b.scroll) || 0;
     if (UUID_RE.test(b.chatSessionId || '')) v.chatSessionId = b.chatSessionId;
-    const invite = invites.get(id) || null;
-    if (invite) invites.delete(id);
+    const pending = invites.get(id);
+    const invite = pending ? { sessionId: pending.sessionId, agentName: pending.agentName, body: pending.body } : null;
+    if (pending) invites.delete(id);
     broadcastVisitors();
     res.json({ invite });
     recordVisit(v, pagePath, v.title, isNewPage, v.chatSessionId).catch((err) => console.error('[visitors] save failed', err.message));
@@ -435,7 +462,7 @@ export function attachChat(io) {
     // Moving to another page also fires "leave": wait a moment so the journey continues if they're still here.
     clearTimeout(v.leaveTimer);
     v.leaveTimer = setTimeout(() => {
-      if (visitors.get(id) === v && Date.now() - v.lastSeen >= 7000) { visitors.delete(id); invites.delete(id); broadcastVisitors(); }
+      if (visitors.get(id) === v && Date.now() - v.lastSeen >= 7000) { visitors.delete(id); broadcastVisitors(); }
     }, 8000);
     v.engagedSeconds = Number(req.body?.engagedSeconds) || v.engagedSeconds;
     v.scroll = Number(req.body?.scroll) || v.scroll;

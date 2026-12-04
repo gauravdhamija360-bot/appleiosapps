@@ -998,3 +998,5 @@ td select { border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px;
 .form-more:hover { text-decoration: underline; }
 .form-extra { margin-top: 14px; padding-top: 14px; border-top: 1px dashed var(--line); animation: pop 0.3s ease; }
 .field textarea[rows="3"] { min-height: 92px; }
+.live-actions { display: grid; gap: 6px; }
+.invite-wait { font-size: 12px; color: #b45309; }
