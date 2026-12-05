@@ -1,238 +1,129 @@
 package com.appleiosapps.admin
 
 import android.Manifest
-import android.content.ContentValues
-import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
-import android.provider.MediaStore
-import android.view.Gravity
-import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.TextView
-import android.widget.Toast
-import androidx.biometric.BiometricManager
-import androidx.biometric.BiometricPrompt
-import androidx.core.content.FileProvider
-import java.io.File
 import android.annotation.SuppressLint
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
-import android.view.View
-import android.webkit.JavascriptInterface
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceError
-import android.webkit.WebResourceRequest
-import android.webkit.WebView
-import android.webkit.WebViewClient
-import android.widget.FrameLayout
-import android.widget.ProgressBar
-import androidx.activity.OnBackPressedCallback
+import android.widget.Toast
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import org.json.JSONObject
+import com.appleiosapps.admin.data.Api
+import com.appleiosapps.admin.data.Store
+import com.appleiosapps.admin.ui.AdminApp
+import com.appleiosapps.admin.ui.AdminTheme
+import com.appleiosapps.admin.ui.C
+import com.appleiosapps.admin.ui.GradientButton
+import com.appleiosapps.admin.ui.LoginScreen
+import com.appleiosapps.admin.ui.Nav
 
-/**
- * The full admin console (chats, visitors, records, quote requests, analytics) in a web view,
- * plus the bridge that hands the sign-in to the background alerts.
- */
+/** The native admin app: sign-in, then Chats, Live, Overview, Quotes and More. */
 class MainActivity : AppCompatActivity() {
 
-    private lateinit var web: WebView
-    private lateinit var progress: ProgressBar
-    private var pageReady = false
-    private var pendingTarget: String? = null
-    private lateinit var lockView: View
+    private val nav = Nav()
+    private var signedIn by mutableStateOf(Prefs.token != null)
+    private var locked by mutableStateOf(false)
     private var authInProgress = false
     private var pausedAt = 0L
 
-    @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = true
-        val root = FrameLayout(this)
-        web = WebView(this)
-        progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { isIndeterminate = true }
-        root.addView(web, FrameLayout.LayoutParams(-1, -1))
-        root.addView(progress, FrameLayout.LayoutParams(-1, 12))
-        lockView = buildLockView()
-        root.addView(lockView, FrameLayout.LayoutParams(-1, -1))
-        lockView.visibility = if (lockNeeded()) View.VISIBLE else View.GONE
-        setContentView(root)
-        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
-            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-            WindowInsetsCompat.CONSUMED
-        }
+        Api.onUnauthorized = { runOnUiThread { if (signedIn) { signOut(); Toast.makeText(this, "Your sign-in has ended. Please sign in again.", Toast.LENGTH_LONG).show() } } }
+        locked = lockNeeded()
+        nav.open(intent.getStringExtra(Notifier.EXTRA_TARGET))
 
-        with(web.settings) {
-            javaScriptEnabled = true
-            domStorageEnabled = true
-            mediaPlaybackRequiresUserGesture = false
-            userAgentString = "$userAgentString AppleIosAppsAdmin/${BuildConfig.VERSION_NAME}"
-        }
-        web.addJavascriptInterface(Bridge(), "AdminApp")
-        web.webChromeClient = WebChromeClient()
-        web.webViewClient = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                val url = request.url
-                val host = Uri.parse(Prefs.server).host
-                val ours = (url.host == host || url.host == "www.$host") && url.scheme == Uri.parse(Prefs.server).scheme
-                if (ours) return false
-                // Email, phone and outside links open in the right app.
-                runCatching { startActivity(Intent(Intent.ACTION_VIEW, url)) }
-                return true
-            }
-
-            override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
-                pageReady = false; progress.visibility = View.VISIBLE
-            }
-
-            override fun onPageFinished(view: WebView, url: String?) {
-                progress.visibility = View.GONE
-                pageReady = true
-                pendingTarget?.let { pendingTarget = null; goTo(it) }
-            }
-
-            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                if (!request.isForMainFrame) return
-                view.loadDataWithBaseURL(null, OFFLINE_HTML, "text/html", "utf-8", null)
+        setContent {
+            AdminTheme {
+                // Keep every screen clear of Android's buttons and camera cut-out on the sides (landscape).
+                androidx.compose.foundation.layout.Box(
+                    Modifier.fillMaxSize().background(C.page).windowInsetsPadding(
+                        androidx.compose.foundation.layout.WindowInsets.safeDrawing.only(androidx.compose.foundation.layout.WindowInsetsSides.Horizontal)
+                    )
+                ) {
+                when {
+                    !signedIn -> LoginScreen { token, name -> onSignedIn(token, name) }
+                    locked -> LockScreen()
+                    else -> AdminApp(nav, onSignOut = { signOut() }, onSettings = { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) })
+                }
+                }
             }
         }
-
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() {
-                if (web.canGoBack()) web.goBack() else moveTaskToBack(true) // keep alerts running
-            }
-        })
-
-        val target = intent.getStringExtra(Notifier.EXTRA_TARGET)
-        web.loadUrl("${Prefs.server}/admin" + (target?.let { "#$it" } ?: ""))
         askForNotifications()
-        if (Prefs.token != null) LiveService.start(this)
+        if (signedIn) { LiveService.start(this); Store.loadChats() }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        intent.getStringExtra(Notifier.EXTRA_TARGET)?.let { if (pageReady) goTo(it) else pendingTarget = it }
+        nav.open(intent.getStringExtra(Notifier.EXTRA_TARGET))
     }
 
     override fun onResume() {
-        super.onResume(); web.onResume(); inForeground = true
+        super.onResume()
+        inForeground = true
         openChat?.let { Notifier.cancel(this, Notifier.chatId(it)) }
-        if (!authInProgress && lockNeeded() && (unlockedAt == 0L || System.currentTimeMillis() - pausedAt > LOCK_AFTER_MS)) lock()
-    }
-    override fun onPause() { inForeground = false; web.onPause(); if (!authInProgress) pausedAt = System.currentTimeMillis(); super.onPause() }
-
-    // ---------------- App lock (fingerprint, face or screen lock) ----------------
-
-    private fun lockNeeded() = Prefs.appLock && canLock(this)
-
-    private fun lock() {
-        lockView.visibility = View.VISIBLE
-        unlock()
+        if (signedIn) { LiveService.start(this); Store.loadChats() }
+        if (!authInProgress && lockNeeded() && (unlockedAt == 0L || System.currentTimeMillis() - pausedAt > LOCK_AFTER_MS)) { locked = true; unlock() }
     }
 
-    private fun unlock() {
-        if (authInProgress) return
-        authInProgress = true
-        val prompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this), object : BiometricPrompt.AuthenticationCallback() {
-            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                authInProgress = false; unlockedAt = System.currentTimeMillis(); pausedAt = unlockedAt
-                lockView.visibility = View.GONE
-            }
-            override fun onAuthenticationError(code: Int, msg: CharSequence) { authInProgress = false }
-        })
-        prompt.authenticate(BiometricPrompt.PromptInfo.Builder()
-            .setTitle("Unlock iOS Apps Admin")
-            .setSubtitle("Use your fingerprint, face or screen lock")
-            .setAllowedAuthenticators(AUTHENTICATORS)
-            .build())
+    override fun onPause() {
+        inForeground = false
+        if (!authInProgress) pausedAt = System.currentTimeMillis()
+        super.onPause()
     }
 
-    private fun buildLockView(): View {
-        fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; isClickable = true
-            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(Color.parseColor("#4C1D95"), Color.parseColor("#7C3AED"), Color.parseColor("#DB2777")))
-        }
-        box.addView(TextView(this).apply { text = "🔒"; textSize = 54f; gravity = Gravity.CENTER })
-        box.addView(TextView(this).apply { text = "iOS Apps Admin is locked"; textSize = 21f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; setPadding(0, dp(10), 0, dp(4)) })
-        box.addView(TextView(this).apply { text = "Alerts keep arriving while it's locked."; textSize = 14f; setTextColor(Color.parseColor("#EDE9FE")); gravity = Gravity.CENTER })
-        box.addView(Button(this).apply {
-            text = "Unlock"; isAllCaps = false; textSize = 16f; setTextColor(Color.parseColor("#4C1D95"))
-            background = GradientDrawable().apply { setColor(Color.WHITE); cornerRadius = dp(14).toFloat() }
-            setPadding(dp(34), dp(10), dp(34), dp(10))
-            setOnClickListener { unlock() }
-        }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(26) })
-        return box
+    // ---------------- Sign in / out ----------------
+
+    private fun onSignedIn(token: String, name: String) {
+        Prefs.token = token
+        if (name.isNotBlank()) Prefs.agentName = name
+        signedIn = true
+        Notifier.cancel(this, Notifier.ID_SIGNED_OUT)
+        LiveService.restart(this)
+        Store.loadChats()
+        askBatteryOnce()
     }
 
-    // ---------------- Saving exports ----------------
-
-    private fun saveFile(name: String, text: String, mime: String) {
-        val safe = name.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "export.csv" }
-        val bytes = text.toByteArray(Charsets.UTF_8)
-        runCatching {
-            if (Build.VERSION.SDK_INT >= 29) {
-                val values = ContentValues().apply {
-                    put(MediaStore.Downloads.DISPLAY_NAME, safe)
-                    put(MediaStore.Downloads.MIME_TYPE, mime)
-                    put(MediaStore.Downloads.RELATIVE_PATH, "Download/")
-                }
-                val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: error("Could not create the file")
-                contentResolver.openOutputStream(uri)!!.use { it.write(bytes) }
-                savedDialog("Saved to Downloads", safe, uri, mime)
-            } else {
-                val dir = File(cacheDir, "exports").apply { mkdirs() }
-                val f = File(dir, safe).apply { writeBytes(bytes) }
-                val uri = FileProvider.getUriForFile(this, "$packageName.files", f)
-                share(uri, mime, safe)
-            }
-        }.onFailure { Toast.makeText(this, "Could not save: ${it.message}", Toast.LENGTH_LONG).show() }
+    private fun signOut() {
+        Prefs.token = null
+        signedIn = false
+        LiveService.stop(this)
+        Notifier.cancelAll(this)
+        Store.clear(); Stats.clear()
+        DailySummary.schedule(this); Watchdog.schedule(this)
+        StatsWidget.onSite = null; StatsWidget.render(this)
     }
 
-    private fun savedDialog(title: String, name: String, uri: Uri, mime: String) {
-        AlertDialog.Builder(this)
-            .setTitle("✅ $title")
-            .setMessage("$name\n\nOpen it in Sheets, Excel or any spreadsheet app, or share it.")
-            .setPositiveButton("Open") { _, _ ->
-                runCatching {
-                    startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime)
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Open with"))
-                }
-            }
-            .setNeutralButton("Share") { _, _ -> share(uri, mime, name) }
-            .setNegativeButton("Done", null)
-            .show()
-    }
-
-    private fun share(uri: Uri, mime: String, name: String) {
-        val send = Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri)
-            .putExtra(Intent.EXTRA_SUBJECT, name).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        startActivity(Intent.createChooser(send, name))
-    }
-
-    /** Opens a chat ("chat/<id>") or a section ("visitors", "inquiries") inside the loaded console. */
-    private fun goTo(target: String) {
-        val js = if (target.startsWith("chat/")) {
-            val id = JSONObject.quote(target.removePrefix("chat/"))
-            "window.adminOpenChat ? adminOpenChat($id) : (location.hash = 'chat/' + $id)"
-        } else {
-            val t = JSONObject.quote(target)
-            "window.adminOpenTab ? adminOpenTab($t) : (location.hash = $t)"
-        }
-        web.evaluateJavascript(js, null)
-    }
+    // ---------------- Permissions ----------------
 
     private fun askForNotifications() {
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -240,7 +131,7 @@ class MainActivity : AppCompatActivity() {
         ) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 7)
     }
 
-    /** Once, after sign-in: ask to let alerts run in the background without the phone pausing them. */
+    /** Once, after sign-in: let alerts run in the background without the phone pausing them. */
     private fun askBatteryOnce() {
         val pm = getSystemService(PowerManager::class.java)
         if (Prefs.askedBattery || pm.isIgnoringBatteryOptimizations(packageName)) return
@@ -259,79 +150,47 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    /** Called by the console page (window.AdminApp). */
-    inner class Bridge {
-        @JavascriptInterface
-        fun onToken(token: String, name: String) {
-            val changed = Prefs.token != token
-            Prefs.token = token
-            if (name.isNotBlank()) Prefs.agentName = name
-            runOnUiThread {
-                Notifier.cancel(this@MainActivity, Notifier.ID_SIGNED_OUT)
-                if (changed) LiveService.restart(this@MainActivity) else LiveService.start(this@MainActivity)
-                askBatteryOnce()
+    // ---------------- App lock ----------------
+
+    private fun lockNeeded() = signedIn && Prefs.appLock && canLock(this)
+
+    private fun unlock() {
+        if (authInProgress) return
+        authInProgress = true
+        BiometricPrompt(this, ContextCompat.getMainExecutor(this), object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                authInProgress = false; unlockedAt = System.currentTimeMillis(); pausedAt = unlockedAt; locked = false
             }
+            override fun onAuthenticationError(code: Int, msg: CharSequence) { authInProgress = false }
+        }).authenticate(BiometricPrompt.PromptInfo.Builder()
+            .setTitle("Unlock iOS Apps Admin")
+            .setSubtitle("Use your fingerprint, face or screen lock")
+            .setAllowedAuthenticators(AUTHENTICATORS)
+            .build())
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun LockScreen() {
+        Column(Modifier.fillMaxSize().background(C.hero), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center) {
+            Text("🔒", fontSize = 56.sp)
+            Spacer(Modifier.height(12.dp))
+            Text("iOS Apps Admin is locked", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+            Text("Alerts keep arriving while it's locked.", color = Color(0xFFEDE9FE), fontSize = 14.sp, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(26.dp))
+            GradientButton("Unlock") { unlock() }
         }
-
-        @JavascriptInterface
-        fun onLogout() {
-            Prefs.token = null
-            Stats.clear()
-            runOnUiThread {
-                LiveService.stop(this@MainActivity)
-                Notifier.cancelAll(this@MainActivity)
-                DailySummary.schedule(this@MainActivity)
-                StatsWidget.render(this@MainActivity)
-            }
-        }
-
-        @JavascriptInterface
-        fun openSettings() = runOnUiThread { startActivity(Intent(this@MainActivity, SettingsActivity::class.java)) }
-
-        @JavascriptInterface
-        fun shareText(text: String, title: String) = runOnUiThread {
-            val send = Intent(Intent.ACTION_SEND).setType("text/plain")
-                .putExtra(Intent.EXTRA_SUBJECT, title).putExtra(Intent.EXTRA_TEXT, text)
-            startActivity(Intent.createChooser(send, title))
-        }
-
-        /** The console reports what is on screen, so alerts don't ring for a chat you're reading. */
-        @JavascriptInterface
-        fun onView(tab: String, chatId: String) {
-            openChat = chatId.takeIf { tab == "chats" && it.matches(Regex("[0-9a-fA-F-]{36}")) }
-            openChat?.let { id -> runOnUiThread { Notifier.cancel(this@MainActivity, Notifier.chatId(id)) } }
-        }
-
-        @JavascriptInterface
-        fun saveFile(name: String, text: String, mime: String) = runOnUiThread { this@MainActivity.saveFile(name, text, mime) }
-
-        @JavascriptInterface
-        fun reload() = runOnUiThread { web.loadUrl("${Prefs.server}/admin") }
-
-        @JavascriptInterface
-        fun version(): String = BuildConfig.VERSION_NAME
     }
 
     companion object {
         private const val LOCK_AFTER_MS = 60_000L
-        @Volatile var inForeground = false
-        @Volatile var openChat: String? = null
         private const val AUTHENTICATORS = BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL
         @Volatile private var unlockedAt = 0L
+        @Volatile var inForeground = false
+        /** The chat open on screen (alerts don't ring for it). */
+        @Volatile var openChat: String? = null
 
         /** True when the phone has a fingerprint, face or screen lock that can unlock the app. */
-        fun canLock(ctx: android.content.Context) =
+        fun canLock(ctx: Context) =
             BiometricManager.from(ctx).canAuthenticate(AUTHENTICATORS) == BiometricManager.BIOMETRIC_SUCCESS
-
-        private val OFFLINE_HTML = """
-            <html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head>
-            <body style="margin:0;font-family:sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;text-align:center;color:#fff;
-              background:linear-gradient(135deg,#4C1D95,#7C3AED 55%,#DB2777)">
-            <div style="padding:28px"><div style="font-size:56px">📡</div>
-            <h2 style="margin:14px 0 6px;font-size:24px">You're offline</h2>
-            <p style="margin:0 0 26px;color:#EDE9FE;line-height:1.5">Check Wi-Fi or mobile data and try again.<br>Alerts reconnect on their own.</p>
-            <button onclick="AdminApp.reload()" style="background:#fff;color:#4C1D95;border:0;border-radius:999px;padding:14px 34px;font-size:16px;font-weight:700;box-shadow:0 10px 30px rgba(0,0,0,.25)">Try again</button></div>
-            </body></html>
-        """.trimIndent()
     }
 }

@@ -162,7 +162,7 @@ class SettingsActivity : AppCompatActivity() {
 
         // ---------- Footer ----------
         col.addView(TextView(this).apply {
-            text = "appleiosapps.com · version ${BuildConfig.VERSION_NAME}\nSigned in as ${Prefs.agentName.ifBlank { "—" }} · sign out from the console"
+            text = "appleiosapps.com · version ${BuildConfig.VERSION_NAME}\nSigned in as ${Prefs.agentName.ifBlank { "—" }} · sign out from More"
             textSize = 12f; setTextColor(ink2); gravity = Gravity.CENTER; setPadding(0, dp(18), 0, 0)
         })
     }

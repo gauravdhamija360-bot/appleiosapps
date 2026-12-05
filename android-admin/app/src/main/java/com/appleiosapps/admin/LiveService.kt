@@ -15,6 +15,7 @@ import io.socket.client.IO
 import io.socket.client.Socket
 import io.socket.engineio.client.transports.Polling
 import io.socket.engineio.client.transports.WebSocket
+import com.appleiosapps.admin.data.Store
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -111,6 +112,7 @@ class LiveService : Service() {
         s.on(Socket.EVENT_CONNECT) {
             Log.i(TAG, "connected to ${Prefs.server}")
             connected = true
+            Store.connected.value = true
             Health.connected = true; Health.connectedSince = System.currentTimeMillis(); Health.lastEventAt = System.currentTimeMillis()
             flushPending(s)
             s.emit("agent:visitors", JSONObject(), Ack { args ->
@@ -118,19 +120,24 @@ class LiveService : Service() {
             })
             updateStatus()
         }
-        s.on(Socket.EVENT_DISCONNECT) { args -> Log.i(TAG, "disconnected: ${args.joinToString()}"); connected = false; Health.connected = false; updateStatus() }
+        s.on(Socket.EVENT_DISCONNECT) { args -> Log.i(TAG, "disconnected: ${args.joinToString()}"); connected = false; Health.connected = false; Store.connected.value = false; updateStatus() }
         s.on(Socket.EVENT_CONNECT_ERROR) { args ->
             Log.w(TAG, "connect error: ${args.joinToString { (it as? Throwable)?.let { e -> "$e ${e.cause}" } ?: it.toString() }}")
-            connected = false; Health.connected = false; Health.lastError = args.firstOrNull()?.toString()?.take(120); updateStatus()
+            connected = false; Health.connected = false; Store.connected.value = false; Health.lastError = args.firstOrNull()?.toString()?.take(120); updateStatus()
         }
         s.onAnyIncoming { Health.lastEventAt = System.currentTimeMillis() }
-        s.on("visitors") { args -> (args.firstOrNull() as? JSONArray)?.let { onVisitors(it) } }
-        s.on("session:update") { args -> (args.firstOrNull() as? JSONObject)?.let { onSession(it) } }
-        s.on("message") { args -> (args.firstOrNull() as? JSONObject)?.let { onMessage(it) } }
+        s.on("visitors") { args -> (args.firstOrNull() as? JSONArray)?.let { Store.onVisitors(it); onVisitors(it) } }
+        s.on("session:deleted") { args -> (args.firstOrNull() as? JSONObject)?.optString("id")?.let { Store.onDeleted(it) } }
+        s.on("typing") { args -> (args.firstOrNull() as? JSONObject)?.let { Store.onTyping(it) } }
+        s.on("presence") { args -> (args.firstOrNull() as? JSONObject)?.let { Store.agentsOnline.value = it.optInt("agentsOnline") } }
+        s.on("inquiry:update") { Store.onQuotesChanged() }
+        s.on("records:changed") { Store.onRecordsChanged() }
+        s.on("session:update") { args -> (args.firstOrNull() as? JSONObject)?.let { Store.onSession(it); onSession(it) } }
+        s.on("message") { args -> (args.firstOrNull() as? JSONObject)?.let { Store.onMessage(it); onMessage(it) } }
         s.on("session:waiting") { args -> statsChanged(); (args.firstOrNull() as? JSONObject)?.optString("sessionId")?.let { onWaiting(it) } }
-        s.on("chat:new") { args -> statsChanged(); (args.firstOrNull() as? JSONObject)?.let { onChatNew(it) } }
-        s.on("contact:captured") { args -> statsChanged(); (args.firstOrNull() as? JSONObject)?.let { onContact(it) } }
-        s.on("inquiry:new") { args -> statsChanged(); (args.firstOrNull() as? JSONObject)?.let { onInquiry(it) } }
+        s.on("chat:new") { args -> statsChanged(); Store.onChatNew(); (args.firstOrNull() as? JSONObject)?.let { onChatNew(it) } }
+        s.on("contact:captured") { args -> statsChanged(); Store.onRecordsChanged(); (args.firstOrNull() as? JSONObject)?.let { onContact(it) } }
+        s.on("inquiry:new") { args -> statsChanged(); Store.onQuotesChanged(); (args.firstOrNull() as? JSONObject)?.let { onInquiry(it) } }
         if (destroyed) return@Thread // alerts were stopped or restarted meanwhile
         socket = s
         s.connect()
@@ -319,6 +326,16 @@ class LiveService : Service() {
         if (queued.isEmpty()) return
         handler.postDelayed({ queued.forEach { (sid, text) -> reply(sid, text) } }, 1_500)
     }
+
+    fun isConnected() = socket?.connected() == true
+
+    /** For the app screens: send an event and get the server's answer on the main thread. */
+    fun emitWithAck(event: String, payload: JSONObject, cb: (JSONObject?) -> Unit) {
+        val s = socket ?: return cb(JSONObject().put("error", "Not connected"))
+        s.emit(event, payload, Ack { args -> handler.post { cb(args.firstOrNull() as? JSONObject) } })
+    }
+
+    fun emitPlain(event: String, payload: JSONObject) { socket?.emit(event, payload) }
 
     /** True while that chat is open on screen in the app (no need to ring). */
     private fun isWatching(sid: String) = MainActivity.inForeground && MainActivity.openChat == sid
