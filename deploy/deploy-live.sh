@@ -18,7 +18,7 @@ ssh "${SSH_OPTS[@]}" "$SERVER" "mkdir -p $REMOTE_DIR /srv/data/appleiosapps/post
 echo "→ Uploading code"
 rsync -az --delete -e "ssh ${SSH_OPTS[*]}" \
   --exclude node_modules --exclude dist --exclude .env --exclude 'deploy/.env.production' \
-  --exclude .DS_Store --exclude .git --exclude '*.dmg' --exclude '*.mp4' \
+  --exclude .DS_Store --exclude .git --exclude '*.dmg' --exclude '*.mp4' --exclude android-admin \
   "$ROOT/" "$SERVER:$REMOTE_DIR/"
 
 echo "→ Uploading production settings"
