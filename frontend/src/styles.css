@@ -1291,3 +1291,11 @@ td select { border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px;
 .ci-main .row strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ci-right { flex-shrink: 0; }
 .ci-meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Live chats: the open conversation scrolls inside its panel (header and reply box stay put). */
+.inbox { grid-template-rows: minmax(0, 1fr); }
+.inbox-list, .convo { min-height: 0; }
+.convo { overflow: hidden; }
+.convo > .convo-head, .convo > .quick-asks, .convo > .chat-input { flex-shrink: 0; }
+.convo > .chat-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+@media (max-width: 900px) { .convo { height: 80vh; min-height: 460px; } }
