@@ -322,9 +322,9 @@ function Chats({ token, socket, focusId, agentName, onlineSessions }) {
   return (
     <div className="inbox">
       <div className="inbox-list">
+        <div className="ci-head"><strong>Conversations</strong><LiveBadge at={chatsAt} /></div>
         <div className="ci-search"><Search size={14} /><input placeholder="Search name, email, phone, message…" value={search} onChange={(e) => { setSearch(e.target.value); setChatPage(0); }} /></div>
         <div className="inbox-filter">
-          <LiveBadge at={chatsAt} />
           {['open', 'closed'].map((f) => <button key={f} className={`chip${filter === f ? ' active' : ''}`} onClick={() => { setFilter(f); setChatPage(0); }}>{f === 'open' ? 'Open' : 'Closed'}</button>)}
           <button className="chip" onClick={load} aria-label="Refresh" style={{ marginLeft: 'auto' }}><RefreshCw size={14} /></button>
         </div>

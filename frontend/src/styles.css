@@ -1278,3 +1278,16 @@ td select { border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px;
 .vr-searchrow .vr-search { flex: 1; }
 .inbox-filter .live-badge { margin-right: auto; }
 .q-toolbar strong { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+/* Live chats sidebar: header line, even Open/Closed toggle, never scrolls sideways */
+.inbox-list { overflow-x: hidden; min-width: 0; }
+.ci-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 14px 12px 0; }
+.ci-head strong { font-size: 15px; }
+.inbox-filter { display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; align-items: center; }
+.inbox-filter .chip { margin: 0 !important; display: inline-flex; align-items: center; justify-content: center; min-width: 0; }
+.inbox-filter .chip:last-child { width: 36px; height: 34px; padding: 0; }
+.inbox-item.ci { min-width: 0; }
+.ci-main .row { min-width: 0; gap: 6px; }
+.ci-main .row strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ci-right { flex-shrink: 0; }
+.ci-meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
