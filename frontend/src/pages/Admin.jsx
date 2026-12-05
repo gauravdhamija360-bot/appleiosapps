@@ -5,6 +5,7 @@ import { Logo } from '../components/Nav.jsx';
 import { brand } from '../data.js';
 import Analytics, { dur, EVENT_NAMES } from './Analytics.jsx';
 import { TZ_COUNTRY } from '../tzCountries.js';
+import { useLiveRefresh, LiveBadge } from './live.jsx';
 
 const TOKEN_KEY = 'studio_agent_token';
 const AVAILABLE_KEY = 'studio_agent_available';
@@ -247,6 +248,7 @@ function Chats({ token, socket, focusId, agentName, onlineSessions }) {
 
   const load = useCallback(() => api(`/admin/chats?status=${filter}`, token).then(setSessions), [filter, token]);
   useEffect(() => { load(); }, [load]);
+  const [chatsAt] = useLiveRefresh(load, { socket, events: ['chat:new', 'contact:captured'], interval: 20000 });
 
   // Opened from the Live visitors tab.
   useEffect(() => {
@@ -322,6 +324,7 @@ function Chats({ token, socket, focusId, agentName, onlineSessions }) {
       <div className="inbox-list">
         <div className="ci-search"><Search size={14} /><input placeholder="Search name, email, phone, message…" value={search} onChange={(e) => { setSearch(e.target.value); setChatPage(0); }} /></div>
         <div className="inbox-filter">
+          <LiveBadge at={chatsAt} />
           {['open', 'closed'].map((f) => <button key={f} className={`chip${filter === f ? ' active' : ''}`} onClick={() => { setFilter(f); setChatPage(0); }}>{f === 'open' ? 'Open' : 'Closed'}</button>)}
           <button className="chip" onClick={load} aria-label="Refresh" style={{ marginLeft: 'auto' }}><RefreshCw size={14} /></button>
         </div>
@@ -466,7 +469,7 @@ function Visitors({ socket, visitors, agentName, onOpenChat }) {
     <div className="live">
       <div className="live-hero">
         <div className="live-count">
-          <span><i className="pulse" /> On the site right now</span>
+          <span><i className="pulse" /> On the site right now · live</span>
           <strong>{visitors.length}</strong>
           <small>{count((v) => v.visible)} looking at it now · {count((v) => !v.visible)} in a background tab</small>
         </div>
@@ -600,12 +603,13 @@ function eventDetail(e) {
   return p.cta_text || p.nav_item || p.footer_item || p.faq_question || p.section_id || p.link_url || p.quick_reply || p.category || p.app_category || p.lead_source || '';
 }
 
-function VisitorDetail({ token, id, onClose, onDeleted, onOpenChat, live }) {
+function VisitorDetail({ token, socket, id, onClose, onDeleted, onOpenChat, live }) {
   const [data, setData] = useState(null);
   const [tlPage, setTlPage] = useState(0);
   const [tlSize, setTlSize] = usePageSize('timeline', 25);
   useEffect(() => setTlPage(0), [id]);
   useEffect(() => { setData(null); api(`/admin/visitors/${id}`, token).then(setData); }, [id, token]);
+  useLiveRefresh(() => api(`/admin/visitors/${id}`, token).then(setData), { socket, events: ['records:changed', 'contact:captured', 'chat:new'], interval: 15000 });
   const remove = async () => {
     const withChats = data?.chats.length > 0 && window.confirm(`Also delete this visitor's ${data.chats.length} chat conversation(s)? Press Cancel to keep the chats.`);
     if (!window.confirm('Delete this visitor record and page history permanently? This cannot be undone.')) return;
@@ -790,7 +794,7 @@ function RecordsSummary({ sum, onCountry, country }) {
   );
 }
 
-function Records({ token, onOpenChat, liveIds }) {
+function Records({ token, socket, onOpenChat, liveIds }) {
   const [q, setQ] = useState('');
   const [segment, setSegment] = useState('');
   const [device, setDevice] = useState('');
@@ -802,7 +806,8 @@ function Records({ token, onOpenChat, liveIds }) {
   const [PAGE, setPageSize] = usePageSize('records', 25);
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-  useEffect(() => { api(`/admin/visitors/summary?tz=${encodeURIComponent(tz)}`, token).then(setSum).catch(() => {}); }, [token, tz]);
+  const loadSum = useCallback(() => api(`/admin/visitors/summary?tz=${encodeURIComponent(tz)}`, token).then(setSum).catch(() => {}), [token, tz]);
+  useEffect(() => { loadSum(); }, [loadSum]);
   const load = useCallback(() => {
     const qs = new URLSearchParams({ limit: PAGE, offset: page * PAGE, q });
     if (segment) qs.set('segment', segment);
@@ -814,6 +819,8 @@ function Records({ token, onOpenChat, liveIds }) {
     });
   }, [token, page, q, PAGE, segment, device, country]);
   useEffect(() => { const t = setTimeout(load, 250); return () => clearTimeout(t); }, [load]);
+  // Live: new visitors, page views, chats and leads appear without reloading the page.
+  const [recordsAt] = useLiveRefresh(() => Promise.all([loadSum(), load()]), { socket, events: ['records:changed', 'chat:new', 'contact:captured', 'inquiry:new'], interval: 15000 });
   const reset = (fn) => (val) => { fn(val); setPage(0); };
 
   return (
@@ -823,7 +830,7 @@ function Records({ token, onOpenChat, liveIds }) {
       <div className="records">
         <div className="records-list vr-list">
           <div className="vr-toolbar">
-            <div className="vr-search"><Search size={15} /><input placeholder="Search IP, country, source, name or email…" value={q} onChange={(e) => reset(setQ)(e.target.value)} /></div>
+            <div className="vr-searchrow"><LiveBadge at={recordsAt} /><div className="vr-search"><Search size={15} /><input placeholder="Search IP, country, source, name or email…" value={q} onChange={(e) => reset(setQ)(e.target.value)} /></div></div>
             <div className="vr-chips">
               {SEGMENT_CHIPS.map(([key, label, countKey]) => (
                 <button key={key || 'all'} className={`vr-chip${segment === key ? ' active' : ''}`} onClick={() => reset(setSegment)(key)}>
@@ -860,7 +867,7 @@ function Records({ token, onOpenChat, liveIds }) {
           <Pager total={data.total} page={page} size={PAGE} onPage={setPage} onSize={setPageSize} noun="visitors" />
         </div>
         {selected && (
-          <VisitorDetail token={token} id={selected} live={liveIds?.has(selected)} onClose={() => setSelected(null)} onOpenChat={onOpenChat}
+          <VisitorDetail token={token} socket={socket} id={selected} live={liveIds?.has(selected)} onClose={() => setSelected(null)} onOpenChat={onOpenChat}
             onDeleted={(id) => { setSelected(null); setData((d) => ({ total: d.total - 1, rows: d.rows.filter((r) => r.id !== id) })); }} />
         )}
       </div>
@@ -884,18 +891,13 @@ function Inquiries({ token, socket }) {
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const loadSum = useCallback(() => api(`/admin/inquiries/summary?tz=${encodeURIComponent(tz)}`, token).then(setSum).catch(() => {}), [token, tz]);
   useEffect(() => { loadSum(); }, [loadSum]);
-  useEffect(() => {
-    api(`/admin/inquiries?limit=${size}&offset=${page * size}${status ? `&status=${status}` : ''}`, token).then((d) => {
-      if (!d.rows.length && page > 0) return setPage(page - 1);
-      setRows(d.rows); setTotal(d.total);
-    });
-  }, [token, page, size, status]);
-  useEffect(() => {
-    if (!socket) return;
-    const onNew = (r) => { loadSum(); if (!status || status === 'new') { setTotal((t) => t + 1); if (page === 0) setRows((p) => [r, ...p].slice(0, size)); } };
-    socket.on('inquiry:new', onNew);
-    return () => socket.off('inquiry:new', onNew);
-  }, [socket, page, size, status, loadSum]);
+  const loadList = useCallback(() => api(`/admin/inquiries?limit=${size}&offset=${page * size}${status ? `&status=${status}` : ''}`, token).then((d) => {
+    if (!d.rows.length && page > 0) return setPage(page - 1);
+    setRows(d.rows); setTotal(d.total);
+  }), [token, page, size, status]);
+  useEffect(() => { loadList(); }, [loadList]);
+  // Live: new quote requests and status changes (from any admin) appear without reloading.
+  const [quotesAt] = useLiveRefresh(() => Promise.all([loadSum(), loadList()]), { socket, events: ['inquiry:new', 'inquiry:update'], interval: 20000 });
 
   const update = async (id, next) => {
     const updated = await api(`/admin/inquiries/${id}`, token, { method: 'PATCH', body: JSON.stringify({ status: next }) });
@@ -917,7 +919,7 @@ function Inquiries({ token, socket }) {
       </div>
       <div className="vr-list">
         <div className="vr-toolbar q-toolbar">
-          <strong>{status ? STATUS_LOOK[status][0] : '📥 All quote requests'}</strong>
+          <strong>{status ? STATUS_LOOK[status][0] : '📥 All quote requests'} <LiveBadge at={quotesAt} /></strong>
           <small>{total} {total === 1 ? 'request' : 'requests'}{status && <button className="q-clear" onClick={() => pick('')}>Show all ✕</button>}</small>
         </div>
         <div className="q-list">
@@ -1075,10 +1077,10 @@ export default function Admin() {
             <GradTile icon="📥" label="New quote requests" value={stats?.new_inquiries ?? '–'} sub={`${stats?.total_inquiries ?? 0} in total`} grad="sky" onClick={() => setTab('inquiries')} />
           </div>
         )}
-        {tab === 'analytics' && <Analytics token={token} api={api} liveCount={visitors.length} />}
+        {tab === 'analytics' && <Analytics token={token} api={api} socket={socket} liveCount={visitors.length} />}
         {tab === 'chats' && <Chats token={token} socket={socket} focusId={focusChat} agentName={agentName} onlineSessions={new Set(visitors.filter((v) => v.inChat).map((v) => v.chatSessionId))} />}
         {tab === 'visitors' && <Visitors socket={socket} visitors={visitors} agentName={agentName} onOpenChat={openChat} />}
-        {tab === 'records' && <Records token={token} onOpenChat={openChat} liveIds={new Set(visitors.map((x) => x.id))} />}
+        {tab === 'records' && <Records token={token} socket={socket} onOpenChat={openChat} liveIds={new Set(visitors.map((x) => x.id))} />}
         {tab === 'inquiries' && <Inquiries token={token} socket={socket} />}
       </main>
     </div>

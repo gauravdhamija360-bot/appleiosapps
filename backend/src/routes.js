@@ -124,6 +124,7 @@ export function createRouter(io) {
       [req.params.id, status ?? null, notes ?? null],
     );
     if (!rows[0]) return res.status(404).json({ error: 'Not found' });
+    io.to('agents').emit('inquiry:update', { id: rows[0].id, status: rows[0].status });
     res.json(rows[0]);
   });
 

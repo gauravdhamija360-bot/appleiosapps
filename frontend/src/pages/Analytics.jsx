@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUpRight, ArrowDownRight, Table2, LineChart } from 'lucide-react';
+import { useLiveRefresh, LiveBadge } from './live.jsx';
 
 /* Visitor analytics dashboard for the agent console.
    Charts are plain SVG/HTML (no chart library). Palette: validated categorical slots
@@ -294,7 +295,7 @@ const Card = ({ title, subtitle, children, wide }) => (
   </section>
 );
 
-export default function Analytics({ token, api, liveCount }) {
+export default function Analytics({ token, api, socket, liveCount }) {
   const [range, setRange] = useState(() => localStorage.getItem('studio_analytics_range') || '30d');
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -311,9 +312,13 @@ export default function Analytics({ token, api, liveCount }) {
         .finally(() => alive && setLoading(false));
     };
     load();
-    const t = setInterval(load, 60000);
-    return () => { alive = false; clearInterval(t); };
+    return () => { alive = false; };
   }, [range, token, api, tz]);
+  // Live: refresh quietly (no fading) when visitors, chats or quote requests change, and every 20 seconds.
+  const [liveAt] = useLiveRefresh(
+    () => api(`/admin/analytics?range=${range}&tz=${encodeURIComponent(tz)}`, token).then(setData),
+    { socket, events: ['records:changed', 'chat:new', 'inquiry:new', 'contact:captured'], interval: 20000 },
+  );
 
   const pick = (r) => { setRange(r); localStorage.setItem('studio_analytics_range', r); };
   const t = data?.totals;
@@ -324,7 +329,7 @@ export default function Analytics({ token, api, liveCount }) {
     <div className={`analytics${loading && data ? ' refreshing' : ''}`}>
       <div className="an-filters">
         {RANGES.map(([k, label]) => <button key={k} className={`chip${range === k ? ' active' : ''}`} onClick={() => pick(k)}>{label}</button>)}
-        <small>Times in {tz.replace(/_/g, ' ')} · updates every minute</small>
+        <small>Times in {tz.replace(/_/g, ' ')}</small><LiveBadge at={liveAt} />
       </div>
       {error && <div className="form-alert error">{error}</div>}
       {!data ? <div className="an-loading">Loading analytics…</div> : (

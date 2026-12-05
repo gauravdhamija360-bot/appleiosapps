@@ -56,6 +56,13 @@ export function attachChat(io) {
     return list.map(({ userAgent, attribution, leaveTimer, inviteLock, pvId, pvBase, pvSeconds, ...v }) => ({ ...v, ...(v.geo || {}), chat: sessions.get(v.chatSessionId) || null, inChat: Boolean(visitorSockets.get(v.chatSessionId)), invitePending: invites.has(v.id) }));
   }
 
+  // Tells open consoles that visitor records changed, at most every few seconds.
+  let recordsTimer = null;
+  const recordsChanged = () => {
+    if (recordsTimer) return;
+    recordsTimer = setTimeout(() => { recordsTimer = null; io.to('agents').emit('records:changed'); }, 4000);
+  };
+
   let visitorsTimer = null;
   const broadcastVisitors = () => {
     if (visitorsTimer) return;
@@ -437,6 +444,7 @@ export function attachChat(io) {
         v.device, v.browser, v.os, v.screen, v.language, v.timezone, v.userAgent, v.attribution, v.landing, isNewPage ? 1 : 0],
     );
     if (isNewPage) {
+      recordsChanged();
       const { rows } = await query('INSERT INTO visitor_pageviews (visitor_id, path, title, ip) VALUES ($1, $2, $3, $4) RETURNING id', [v.id, pagePath, title || null, v.ip]);
       v.pvId = rows[0].id;
       v.pvSeconds = 0;
@@ -545,6 +553,7 @@ export function attachChat(io) {
         }
         const at = Date.parse(e.at);
         const when = Number.isFinite(at) && Math.abs(Date.now() - at) < 10 * 60_000 ? new Date(at) : new Date();
+        recordsChanged();
         await query('INSERT INTO visitor_events (visitor_id, event, path, params, created_at) VALUES ($1, $2, $3, $4, $5)',
           [id, e.event, clean(e.path, 200) || null, Object.keys(params).length ? params : null, when]);
       }
