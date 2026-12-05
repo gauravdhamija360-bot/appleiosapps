@@ -13,7 +13,7 @@ export default function ChatWidget() {
   const [open, setOpen] = useState(false);
   const [teaser, setTeaser] = useState(false);
   const [started, setStarted] = useState(Boolean(localStorage.getItem(STORAGE_KEY)));
-  const [details, setDetails] = useState({ name: '', email: '' });
+  const [details, setDetails] = useState({ name: '', email: '', phone: '' });
   const [messages, setMessages] = useState([]);
   const [mode, setMode] = useState('bot');
   const [agentName, setAgentName] = useState(null);
@@ -22,6 +22,10 @@ export default function ChatWidget() {
   const [draft, setDraft] = useState('');
   const [unread, setUnread] = useState(0);
   const [connected, setConnected] = useState(false);
+  const [joined, setJoined] = useState(false); // the server has opened this conversation
+  const [slow, setSlow] = useState(false); // still connecting after a few seconds
+  const joinedRef = useRef(false);
+  const pendingRef = useRef([]); // messages typed before the chat was ready
   const [invite, setInvite] = useState(null); // a team member started a chat with this visitor
   const socketRef = useRef(null);
   const bodyRef = useRef(null);
@@ -108,7 +112,7 @@ export default function ChatWidget() {
     // socket.io is loaded only when a chat starts, keeping the first page load small.
     import('socket.io-client').then(({ io }) => {
       if (cancelled) return;
-      socket = io({ transports: ['websocket', 'polling'] });
+      socket = io({ transports: ['polling', 'websocket'], reconnectionDelayMax: 4000 });
       socketRef.current = socket;
       wire(socket);
     });
@@ -118,17 +122,29 @@ export default function ChatWidget() {
         socket.emit('visitor:start', { sessionId: localStorage.getItem(STORAGE_KEY), ...details, attribution: getAttribution(), visitorId: visitorId() }, (res) => {
           if (res?.error) return;
           localStorage.setItem(STORAGE_KEY, res.sessionId);
-          setMessages(res.messages);
+          setMessages((prev) => [...res.messages, ...prev.filter((m) => m.pending)]);
           setMode(res.mode);
           setAgentName(res.agentName);
+          joinedRef.current = true;
+          setJoined(true);
+          setSlow(false);
+          // Send anything typed while we were connecting, in order.
+          const queued = pendingRef.current.splice(0);
+          queued.forEach((body) => socket.emit('visitor:message', { body }));
         });
       };
       joinRef.current = join;
       socket.on('connect', join);
-      socket.on('disconnect', () => setConnected(false));
+      socket.on('disconnect', () => { setConnected(false); joinedRef.current = false; setJoined(false); });
       socket.on('presence', ({ agentsOnline: n }) => setAgentsOnline(n));
       socket.on('message', (m) => {
-        setMessages((prev) => (prev.some((x) => x.id === m.id) ? prev : [...prev, m]));
+        setMessages((prev) => {
+          if (prev.some((x) => x.id === m.id)) return prev;
+          // Replace the matching "sending…" bubble with the saved message.
+          const i = m.sender === 'visitor' ? prev.findIndex((x) => x.pending && x.body === m.body) : -1;
+          if (i >= 0) { const next = [...prev]; next[i] = m; return next; }
+          return [...prev, m];
+        });
         if (!openRef.current && m.sender !== 'visitor') setUnread((u) => u + 1);
         if (m.sender === 'agent') track('chat_agent_reply_received');
       });
@@ -143,6 +159,12 @@ export default function ChatWidget() {
   }, [started]);
 
   useEffect(() => {
+    if (!started || joined) return undefined;
+    const t = setTimeout(() => setSlow(true), 5000);
+    return () => clearTimeout(t);
+  }, [started, joined]);
+
+  useEffect(() => {
     if (open) setUnread(0);
     bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight, behavior: 'smooth' });
   }, [messages, typing, open]);
@@ -150,7 +172,7 @@ export default function ChatWidget() {
   const sentRef = useRef(0);
   const send = (text) => {
     const body = (text ?? draft).trim();
-    if (!body || !socketRef.current) return;
+    if (!body) return;
     sentRef.current += 1;
     track('chat_message_sent', {
       chat_mode: mode,
@@ -159,7 +181,13 @@ export default function ChatWidget() {
     });
     if (sentRef.current === 1) track('chat_engaged', { chat_mode: mode });
     if (sentRef.current === 3) track('generate_lead', { lead_source: 'live_chat', chat_mode: mode });
-    socketRef.current.emit('visitor:message', { body });
+    if (joinedRef.current && socketRef.current.connected) {
+      socketRef.current.emit('visitor:message', { body });
+    } else {
+      pendingRef.current.push(body);
+    }
+    // Show it straight away; it turns into the saved message when the server confirms it.
+    setMessages((prev) => [...prev, { id: `pending-${Date.now()}-${sentRef.current}`, sender: 'visitor', body, pending: true }]);
     setDraft('');
   };
 
@@ -218,26 +246,29 @@ export default function ChatWidget() {
           {!started ? (
             <form className="chat-intro" onSubmit={(e) => {
               e.preventDefault();
-              track('chat_start', { gave_name: Boolean(details.name.trim()), gave_email: Boolean(details.email.trim()) });
+              track('chat_start', { gave_name: Boolean(details.name.trim()), gave_email: Boolean(details.email.trim()), gave_phone: Boolean(details.phone.trim()) });
               setStarted(true);
             }}>
               <h3 style={{ margin: 0, fontSize: 22 }}>Hi there 👋</h3>
               <p>Tell us about the iOS app you want to build. Our AI assistant answers instantly, and our team can join anytime.</p>
               <input placeholder="Your name (optional)" value={details.name} onChange={(e) => setDetails({ ...details, name: e.target.value })} />
-              <input type="email" placeholder="Email (optional, so we can follow up)" value={details.email} onChange={(e) => setDetails({ ...details, email: e.target.value })} />
+              <input type="email" autoComplete="email" placeholder="Email (optional, so we can follow up)" value={details.email} onChange={(e) => setDetails({ ...details, email: e.target.value })} />
+              <input type="tel" autoComplete="tel" placeholder="Phone / WhatsApp (optional)" value={details.phone} onChange={(e) => setDetails({ ...details, phone: e.target.value })} />
               <button className="btn btn-primary">Start chat</button>
             </form>
           ) : (
             <>
               <div className="chat-body" ref={bodyRef} aria-live="polite">
-                {!connected && messages.length === 0 && <div className="msg system">Connecting…</div>}
+                {!joined && messages.filter((m) => !m.pending).length === 0 && <div className="msg system">Connecting…</div>}
+                {!joined && slow && <div className="msg system">Still connecting. Your messages will be sent as soon as the chat is ready.</div>}
                 {messages.map((m, i) => {
                   const prev = messages[i - 1];
                   const showMeta = m.sender === 'agent' && (prev?.sender !== 'agent' || prev?.agent_name !== m.agent_name);
                   return (
                     <div key={m.id} style={{ display: 'contents' }}>
                       {showMeta && <div className="msg-meta">{m.agent_name}</div>}
-                      <div className={`msg ${m.sender}`}>{m.body}</div>
+                      <div className={`msg ${m.sender}${m.pending ? ' pending' : ''}`}>{m.body}</div>
+                      {m.pending && <div className="msg-meta right">Sending…</div>}
                     </div>
                   );
                 })}
@@ -263,7 +294,7 @@ export default function ChatWidget() {
                   onChange={onDraft}
                   onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }}
                 />
-                <button className="send-btn" aria-label="Send" disabled={!draft.trim() || !connected}><ArrowUp size={20} /></button>
+                <button className="send-btn" aria-label="Send" disabled={!draft.trim()}><ArrowUp size={20} /></button>
               </form>
             </>
           )}

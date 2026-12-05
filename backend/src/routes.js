@@ -133,6 +133,7 @@ export function createRouter(io) {
       `SELECT s.*, a.name AS agent_name,
               v.country, v.country_code, v.region, v.city, v.postal, v.device, v.browser, v.os, v.timezone,
               COALESCE(s.ip, v.ip) AS ip
+              , (SELECT count(*)::int FROM chat_messages m WHERE m.session_id = s.id AND m.sender = 'visitor') AS visitor_messages
          FROM chat_sessions s
          LEFT JOIN agents a ON a.id = s.agent_id
          LEFT JOIN visitors v ON v.id = s.visitor_id
@@ -145,6 +146,30 @@ export function createRouter(io) {
   router.get('/admin/chats/:id/messages', requireAgent, async (req, res) => {
     const { rows } = await query('SELECT * FROM chat_messages WHERE session_id = $1 ORDER BY id', [req.params.id]);
     res.json(rows);
+  });
+
+  const chatContact = z.object({
+    visitor_name: z.string().trim().max(120).optional().nullable(),
+    visitor_email: z.string().trim().max(200).optional().nullable(),
+    visitor_phone: z.string().trim().max(40).optional().nullable(),
+  });
+  router.patch('/admin/chats/:id', requireAgent, async (req, res) => {
+    const parsed = chatContact.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: 'Invalid details' });
+    const d = parsed.data;
+    const val = (v) => (v === undefined ? undefined : (v || null));
+    const sets = []; const params = [req.params.id];
+    for (const k of ['visitor_name', 'visitor_email', 'visitor_phone']) {
+      if (val(d[k]) !== undefined) { params.push(val(d[k])); sets.push(`${k} = $${params.length}`); }
+    }
+    if (!sets.length) return res.status(400).json({ error: 'Nothing to update' });
+    const { rows } = await query(`UPDATE chat_sessions SET ${sets.join(', ')} WHERE id = $1 RETURNING id`, params);
+    if (!rows[0]) return res.status(404).json({ error: 'Not found' });
+    const { rows: full } = await query(
+      `SELECT s.*, a.name AS agent_name, v.country, v.country_code, v.region, v.city, v.postal, v.device, v.browser, v.os, v.timezone, COALESCE(s.ip, v.ip) AS ip
+         FROM chat_sessions s LEFT JOIN agents a ON a.id = s.agent_id LEFT JOIN visitors v ON v.id = s.visitor_id WHERE s.id = $1`, [req.params.id]);
+    io.to('agents').emit('session:update', full[0]);
+    res.json(full[0]);
   });
 
   router.delete('/admin/chats/:id', requireAgent, async (req, res) => {

@@ -118,3 +118,7 @@ CREATE INDEX IF NOT EXISTS visitor_events_created_idx ON visitor_events (created
 
 -- Which visitor sent a quote request (for the console's visitor journey).
 ALTER TABLE inquiries ADD COLUMN IF NOT EXISTS visitor_id TEXT;
+
+-- Chat contact capture: phone number, and how many times the AI has asked for contact details.
+ALTER TABLE chat_sessions ADD COLUMN IF NOT EXISTS visitor_phone TEXT;
+ALTER TABLE chat_sessions ADD COLUMN IF NOT EXISTS contact_asked INTEGER NOT NULL DEFAULT 0;

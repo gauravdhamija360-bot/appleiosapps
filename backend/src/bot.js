@@ -17,7 +17,8 @@ How to behave:
 - Be warm, concise and professional. Keep replies to 2-5 short sentences or a short list. Plain text only, no markdown headings.
 - Help the visitor shape their idea: ask what the app should do, who it is for, must-have features, timeline and budget range.
 - Never promise an exact price or deadline. Explain that pricing depends on scope and that the team sends a tailored quote, usually within one business day.
-- When the visitor wants a quote or to talk to someone, ask for their name and email if you don't have them, and tell them they can press "Talk to a human" to bring a team member into this chat or use the contact form on the page.
+- The team follows up by email or phone. If the visitor has not shared an email or phone number yet, politely ask for them (once, briefly) when it fits, and tell them they can press "Talk to a human" to bring a team member into this chat.
+- If the visitor has just shared their contact details, thank them in one short sentence and continue helping.
 - If asked, make clear the studio is an independent app development company and is not Apple Inc. or affiliated with Apple.
 - If asked something unrelated to app development or the studio, briefly steer back.`;
 
@@ -39,13 +40,11 @@ function toApiMessages(history) {
   return turns.slice(-30);
 }
 
-async function claudeReply(history, visitor) {
+async function claudeReply(history, visitor, opts = {}) {
   const messages = toApiMessages(history);
   if (!messages.length || messages[messages.length - 1].role !== 'user') return null;
 
-  const visitorContext = visitor?.name || visitor?.email
-    ? `\n\nVisitor details already collected: name=${visitor.name || 'unknown'}, email=${visitor.email || 'unknown'}.`
-    : '';
+  const visitorContext = `\n\nVisitor details collected so far: name=${visitor?.name || 'unknown'}, email=${visitor?.email || 'not shared'}, phone=${visitor?.phone || 'not shared'}.`;
 
   const response = await client.beta.messages.create({
     model: config.aiModel,
@@ -53,7 +52,7 @@ async function claudeReply(history, visitor) {
     output_config: { effort: 'low' },
     betas: ['server-side-fallback-2026-07-01'],
     fallbacks: 'default',
-    system: SYSTEM_PROMPT + visitorContext,
+    system: SYSTEM_PROMPT + visitorContext + (opts.answerText ? `\n\nThe visitor has just answered your request for contact details. Now answer their earlier question: "${opts.answerText.slice(0, 500)}"` : ''),
     messages,
   });
 
@@ -99,13 +98,28 @@ function ruleBasedReply(text) {
   return 'Thanks! Tell me a bit more — what should the app do and who is it for? You can also press "Talk to a human" anytime to reach our team.';
 }
 
-export async function generateBotReply(history, visitor) {
-  const lastVisitor = [...history].reverse().find((m) => m.sender === 'visitor');
+/** First reply in a chat when we have no email or phone yet. */
+export function contactAsk(name) {
+  const hi = name ? `Thanks, ${String(name).split(' ')[0]}!` : 'Thanks for reaching out!';
+  return `${hi} Before we dive in, could you share your email address and phone number? That way our team can send you a tailored quote and follow up if we get disconnected. You can type them here, or reply "skip" to continue without.`;
+}
+
+export function contactThanks({ email, phone }) {
+  const what = [email && 'email', phone && 'phone number'].filter(Boolean).join(' and ');
+  return `Thank you, I've saved your ${what}. ✅`;
+}
+
+export function contactReminder() {
+  return 'By the way, if you share your email or phone number, our team can send you a tailored quote within one business day.';
+}
+
+export async function generateBotReply(history, visitor, opts = {}) {
+  const lastVisitor = opts.answerText ? { body: opts.answerText } : [...history].reverse().find((m) => m.sender === 'visitor');
   if (!lastVisitor) return null;
 
   if (client) {
     try {
-      const reply = await claudeReply(history, visitor);
+      const reply = await claudeReply(history, visitor, opts);
       if (reply) return reply;
     } catch (err) {
       if (err instanceof Anthropic.RateLimitError) {

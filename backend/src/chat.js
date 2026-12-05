@@ -1,12 +1,26 @@
 import { query } from './db.js';
 import { verifyAgentToken } from './auth.js';
-import { generateBotReply } from './bot.js';
+import { generateBotReply, contactAsk, contactThanks, contactReminder } from './bot.js';
 import { cleanAttribution } from './attribution.js';
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { clientIp, parseUserAgent, lookupIp } from './visitorinfo.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i;
+const PHONE_RE = /(?:\+?\d[\d\s().-]{6,}\d)/;
+const SKIP_RE = /^\s*(skip|no|nope|no thanks|not now|later|n\/a|na|maybe later|prefer not|no thank you)\b/i;
+
+/** Email / phone typed into a chat message, if any. */
+function extractContact(text) {
+  const t = String(text || '');
+  const email = t.match(EMAIL_RE)?.[0]?.toLowerCase() || null;
+  const withoutEmail = email ? t.replace(EMAIL_RE, ' ') : t;
+  const rawPhone = withoutEmail.match(PHONE_RE)?.[0] || null;
+  const digits = rawPhone ? rawPhone.replace(/\D/g, '') : '';
+  const phone = digits.length >= 7 && digits.length <= 15 ? rawPhone.trim() : null;
+  return { email, phone };
+}
 const room = (id) => `session:${id}`;
 const clean = (value, max) => String(value ?? '').trim().slice(0, max);
 
@@ -101,7 +115,22 @@ export function attachChat(io) {
     return message;
   }
 
-  async function runBot(sessionId) {
+  /** Saves an email / phone the visitor typed in the chat. Returns what was newly captured. */
+  async function captureContact(sessionId, text) {
+    const found = extractContact(text);
+    if (!found.email && !found.phone) return null;
+    const before = await getSession(sessionId);
+    const email = found.email && found.email !== before?.visitor_email ? found.email : null;
+    const phone = found.phone && found.phone !== before?.visitor_phone ? found.phone : null;
+    if (!email && !phone) return null;
+    await query('UPDATE chat_sessions SET visitor_email = COALESCE($2, visitor_email), visitor_phone = COALESCE($3, visitor_phone) WHERE id = $1',
+      [sessionId, email, phone]);
+    const after = await pushSessionUpdate(sessionId);
+    io.to('agents').emit('contact:captured', { sessionId, name: after?.visitor_name, email: after?.visitor_email, phone: after?.visitor_phone });
+    return { email, phone };
+  }
+
+  async function runBot(sessionId, captured = null) {
     const session = await getSession(sessionId);
     if (!session || session.mode !== 'bot' || session.status !== 'open') return;
     io.to(room(sessionId)).emit('typing', { from: 'bot', typing: true });
@@ -110,10 +139,32 @@ export function attachChat(io) {
         'SELECT sender, body FROM chat_messages WHERE session_id = $1 ORDER BY id DESC LIMIT 40',
         [sessionId],
       );
-      const reply = await generateBotReply(history.reverse(), {
-        name: session.visitor_name,
-        email: session.visitor_email,
-      });
+      history.reverse();
+      const hasContact = Boolean(session.visitor_email || session.visitor_phone);
+      const visitorMsgs = history.filter((m) => m.sender === 'visitor');
+      const last = visitorMsgs[visitorMsgs.length - 1]?.body || '';
+      const visitor = { name: session.visitor_name, email: session.visitor_email, phone: session.visitor_phone };
+      let reply;
+
+      if (!hasContact && session.contact_asked === 0) {
+        // First thing: ask for an email and phone so the team can follow up, before answering.
+        reply = contactAsk(session.visitor_name);
+        await query('UPDATE chat_sessions SET contact_asked = 1 WHERE id = $1', [sessionId]);
+      } else if (session.contact_asked === 1 && visitorMsgs.length >= 2 && (captured || SKIP_RE.test(last))) {
+        // Reply to the ask: thank them (or accept the skip), then answer their earlier question.
+        const firstQuestion = visitorMsgs[0]?.body || last;
+        const answer = await generateBotReply(history, visitor, { answerText: firstQuestion, justShared: Boolean(captured) });
+        reply = `${captured ? contactThanks(captured) : 'No problem, let’s carry on.'}\n\n${answer || ''}`.trim();
+        await query('UPDATE chat_sessions SET contact_asked = 2 WHERE id = $1', [sessionId]);
+      } else {
+        reply = await generateBotReply(history, visitor, { justShared: Boolean(captured) });
+        if (captured) reply = `${contactThanks(captured)}\n\n${reply || ''}`.trim();
+        // One gentle reminder later in the chat if we still have no way to reach them.
+        if (!hasContact && !captured && session.contact_asked < 3 && visitorMsgs.length >= 4) {
+          reply = `${reply}\n\n${contactReminder()}`;
+          await query('UPDATE chat_sessions SET contact_asked = 3 WHERE id = $1', [sessionId]);
+        }
+      }
       // A human may have joined while the AI was thinking — let them answer instead.
       const fresh = await getSession(sessionId);
       if (reply && fresh?.mode === 'bot') await addMessage(sessionId, 'bot', reply);
@@ -261,15 +312,16 @@ export function attachChat(io) {
     let lastMessageAt = 0;
 
     const socketIp = clientIp(socket.handshake.headers['x-forwarded-for'], socket.handshake.address);
-    on('visitor:start', async ({ sessionId: requested, name, email, attribution, visitorId: vid }, ack) => {
+    on('visitor:start', async ({ sessionId: requested, name, email, phone, attribution, visitorId: vid }, ack) => {
       let session = UUID_RE.test(requested || '') ? await getSession(requested) : null;
       const visitorRef = /^[0-9a-z-]{8,40}$/i.test(vid || '') ? vid : null;
       if (!session) {
         const { rows } = await query(
-          'INSERT INTO chat_sessions (visitor_name, visitor_email, attribution, visitor_id, ip) VALUES ($1, $2, $3, $4, $5) RETURNING id',
-          [clean(name, 120) || null, clean(email, 200) || null, cleanAttribution(attribution), visitorRef, socketIp || null],
+          'INSERT INTO chat_sessions (visitor_name, visitor_email, visitor_phone, attribution, visitor_id, ip) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id',
+          [clean(name, 120) || null, extractContact(email).email, extractContact(phone).phone, cleanAttribution(attribution), visitorRef, socketIp || null],
         );
         session = await getSession(rows[0].id);
+        io.to('agents').emit('chat:new', { sessionId: session.id, name: session.visitor_name, email: session.visitor_email, phone: session.visitor_phone });
         await addMessage(
           session.id,
           'bot',
@@ -293,6 +345,7 @@ export function attachChat(io) {
         agentName: session.agent_name,
         visitorName: session.visitor_name,
         visitorEmail: session.visitor_email,
+        visitorPhone: session.visitor_phone,
         messages,
       });
     });
@@ -305,15 +358,17 @@ export function attachChat(io) {
       lastMessageAt = Date.now();
       await addMessage(sessionId, 'visitor', text);
       ack({ ok: true });
-      runBot(sessionId).catch((err) => console.error('[chat] bot failed', err));
+      const captured = await captureContact(sessionId, text);
+      runBot(sessionId, captured).catch((err) => console.error('[chat] bot failed', err));
     });
 
-    on('visitor:details', async ({ name, email }, ack) => {
+    on('visitor:details', async ({ name, email, phone }, ack) => {
       if (!sessionId) return ack({ error: 'No session' });
-      await query('UPDATE chat_sessions SET visitor_name = COALESCE($2, visitor_name), visitor_email = COALESCE($3, visitor_email) WHERE id = $1', [
+      await query('UPDATE chat_sessions SET visitor_name = COALESCE($2, visitor_name), visitor_email = COALESCE($3, visitor_email), visitor_phone = COALESCE($4, visitor_phone) WHERE id = $1', [
         sessionId,
         clean(name, 120) || null,
-        clean(email, 200) || null,
+        extractContact(email).email,
+        extractContact(phone).phone,
       ]);
       await pushSessionUpdate(sessionId);
       ack({ ok: true });

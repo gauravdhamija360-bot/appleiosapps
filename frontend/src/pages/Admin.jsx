@@ -239,6 +239,8 @@ function Chats({ token, socket, focusId, agentName, onlineSessions }) {
   const [visitorTyping, setVisitorTyping] = useState(false);
   const [chatPage, setChatPage] = useState(0);
   const [chatSize, setChatSize] = usePageSize('chats', 25);
+  const [search, setSearch] = useState('');
+  const [editing, setEditing] = useState(null); // { visitor_name, visitor_email, visitor_phone } while editing contact details
   const bodyRef = useRef(null);
   const activeRef = useRef(null);
   activeRef.current = activeId;
@@ -278,6 +280,7 @@ function Chats({ token, socket, focusId, agentName, onlineSessions }) {
 
   useEffect(() => {
     if (!activeId) return;
+    setEditing(null);
     setVisitorTyping(false);
     api(`/admin/chats/${activeId}/messages`, token).then(setMessages);
     socket?.emit('agent:watch', { sessionId: activeId });
@@ -286,6 +289,26 @@ function Chats({ token, socket, focusId, agentName, onlineSessions }) {
   useEffect(() => { bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight }); }, [messages, visitorTyping]);
 
   const active = sessions.find((s) => s.id === activeId);
+  const term = search.trim().toLowerCase();
+  const shown = term
+    ? sessions.filter((s) => [s.visitor_name, s.visitor_email, s.visitor_phone, s.last_message, s.timezone, countryOf(s)?.name].some((x) => String(x || '').toLowerCase().includes(term)))
+    : sessions;
+  const saveContact = async () => {
+    const updated = await api(`/admin/chats/${active.id}`, token, { method: 'PATCH', body: JSON.stringify(editing) });
+    setSessions((p) => p.map((x) => (x.id === updated.id ? { ...x, ...updated } : x)));
+    setEditing(null);
+  };
+  const transcriptText = () => [
+    `Chat with ${active.visitor_name || 'visitor'} · ${active.visitor_email || 'no email'} · ${active.visitor_phone || 'no phone'}`,
+    `Started ${new Date(active.created_at).toLocaleString()} · ${place(active)}`,
+    '',
+    ...messages.map((m) => `[${new Date(m.created_at).toLocaleString()}] ${m.sender === 'visitor' ? (active.visitor_name || 'Visitor') : m.sender === 'bot' ? 'AI assistant' : m.sender === 'system' ? 'System' : m.agent_name}: ${m.body}`),
+  ].join('\n');
+  const downloadTranscript = () => {
+    const url = URL.createObjectURL(new Blob([transcriptText()], { type: 'text/plain' }));
+    const a = Object.assign(document.createElement('a'), { href: url, download: `chat-${(active.visitor_name || active.id.slice(0, 8)).replace(/\W+/g, '-')}.txt` });
+    a.click(); URL.revokeObjectURL(url);
+  };
   const send = (e) => {
     e.preventDefault();
     if (!draft.trim()) return;
@@ -297,12 +320,13 @@ function Chats({ token, socket, focusId, agentName, onlineSessions }) {
   return (
     <div className="inbox">
       <div className="inbox-list">
+        <div className="ci-search"><Search size={14} /><input placeholder="Search name, email, phone, message…" value={search} onChange={(e) => { setSearch(e.target.value); setChatPage(0); }} /></div>
         <div className="inbox-filter">
           {['open', 'closed'].map((f) => <button key={f} className={`chip${filter === f ? ' active' : ''}`} onClick={() => { setFilter(f); setChatPage(0); }}>{f === 'open' ? 'Open' : 'Closed'}</button>)}
           <button className="chip" onClick={load} aria-label="Refresh" style={{ marginLeft: 'auto' }}><RefreshCw size={14} /></button>
         </div>
-        {sessions.length === 0 && <div className="empty" style={{ height: 200 }}>No {filter} conversations yet.</div>}
-        {sessions.slice(chatPage * chatSize, (chatPage + 1) * chatSize).map((s) => (
+        {shown.length === 0 && <div className="empty" style={{ height: 200 }}>{term ? 'No chats match your search.' : `No ${filter} conversations yet.`}</div>}
+        {shown.slice(chatPage * chatSize, (chatPage + 1) * chatSize).map((s) => (
           <div key={s.id} className={`inbox-item ci${s.id === activeId ? ' active' : ''}${s.mode === 'waiting' ? ' waiting' : ''}`} onClick={() => setActiveId(s.id)}>
             <Avatar v={{ id: s.visitor_id || s.id, name: s.visitor_name || s.visitor_email }} size={40} />
             <div className="ci-main">
@@ -311,17 +335,21 @@ function Chats({ token, socket, focusId, agentName, onlineSessions }) {
                 <small>{time(s.updated_at)}</small>
               </div>
               <p>{s.last_message}</p>
+              {(s.visitor_email || s.visitor_phone) && (
+                <div className="ci-contact">{s.visitor_email && <span>✉️ {s.visitor_email}</span>}{s.visitor_phone && <span>📞 {s.visitor_phone}</span>}</div>
+              )}
               <div className="row">
                 <span className="ci-meta">{countryOf(s)?.flag || '🌐'} {onlineSessions?.has(s.id) ? <b className="ci-on"><i className="pulse" /> On site</b> : countryOf(s)?.name || ''}</span>
                 <span className="ci-right">
                   <span className={`mode ${s.mode}`}>{s.mode === 'bot' ? '🤖 AI' : s.mode === 'waiting' ? '🙋 Needs human' : `👤 ${s.agent_name || 'Agent'}`}</span>
+                  {s.visitor_messages > 0 && <span className="ci-n" title="Messages from the visitor">{s.visitor_messages}✉</span>}
                   {s.unread_count > 0 && s.id !== activeId && <span className="count">{s.unread_count}</span>}
                 </span>
               </div>
             </div>
           </div>
         ))}
-        <Pager compact total={sessions.length} page={Math.min(chatPage, Math.max(0, Math.ceil(sessions.length / chatSize) - 1))} size={chatSize} onPage={setChatPage} onSize={setChatSize} noun="chats" />
+        <Pager compact total={shown.length} page={Math.min(chatPage, Math.max(0, Math.ceil(shown.length / chatSize) - 1))} size={chatSize} onPage={setChatPage} onSize={setChatSize} noun="chats" />
       </div>
       <div className="convo">
         {!active ? (
@@ -332,7 +360,22 @@ function Chats({ token, socket, focusId, agentName, onlineSessions }) {
               <Avatar v={{ id: active.visitor_id || active.id, name: active.visitor_name || active.visitor_email }} size={48} />
               <div className="cv-who">
                 <strong>{active.visitor_name || 'Anonymous visitor'} <span className={`mode ${active.mode}`}>{active.mode === 'bot' ? '🤖 AI is replying' : active.mode === 'waiting' ? '🙋 Wants a human' : `👤 ${active.agent_name || 'Team'} is chatting`}</span></strong>
-                <span>{place(active)} · {active.visitor_email || 'No email yet'}</span>
+                <span>{place(active)}</span>
+                {editing ? (
+                  <span className="cv-edit">
+                    <input placeholder="Name" value={editing.visitor_name || ''} onChange={(e) => setEditing({ ...editing, visitor_name: e.target.value })} />
+                    <input placeholder="Email" value={editing.visitor_email || ''} onChange={(e) => setEditing({ ...editing, visitor_email: e.target.value })} />
+                    <input placeholder="Phone" value={editing.visitor_phone || ''} onChange={(e) => setEditing({ ...editing, visitor_phone: e.target.value })} />
+                    <button type="button" onClick={saveContact}>Save</button>
+                    <button type="button" className="ghost" onClick={() => setEditing(null)}>Cancel</button>
+                  </span>
+                ) : (
+                  <span className="cv-contact">
+                    {active.visitor_email ? <a href={`mailto:${active.visitor_email}`}>✉️ {active.visitor_email}</a> : <span className="missing">✉️ No email yet</span>}
+                    {active.visitor_phone ? <a href={`tel:${active.visitor_phone.replace(/[^+\d]/g, '')}`}>📞 {active.visitor_phone}</a> : <span className="missing">📞 No phone yet</span>}
+                    <button type="button" onClick={() => setEditing({ visitor_name: active.visitor_name || '', visitor_email: active.visitor_email || '', visitor_phone: active.visitor_phone || '' })}>Edit</button>
+                  </span>
+                )}
                 <span className="cv-facts">
                   <SourceBadge a={active.attribution} />
                   {deviceLine(active) && <span className="cv-fact"><DeviceIcon d={active.device} /> {deviceLine(active)}</span>}
@@ -344,6 +387,8 @@ function Chats({ token, socket, focusId, agentName, onlineSessions }) {
               {active.mode !== 'agent' && active.status === 'open' && <button className="btn btn-primary btn-sm" onClick={() => emit('agent:join')}><UserPlus size={14} /> Join chat</button>}
               {active.mode === 'agent' && <button className="btn btn-secondary btn-sm" onClick={() => emit('agent:handback')}><Bot size={14} /> Hand back to AI</button>}
               {active.status === 'open' && <button className="btn btn-sm" style={{ background: '#f2f2f7' }} onClick={() => emit('agent:close')}><XCircle size={14} /> Close</button>}
+              <button className="btn btn-sm" title="Copy the full conversation" onClick={() => navigator.clipboard?.writeText(transcriptText())}>Copy</button>
+              <button className="btn btn-sm" title="Download the full conversation as a text file" onClick={downloadTranscript}>Download</button>
               <button className="btn btn-sm" style={{ background: '#fff0f0', color: '#d70015' }} onClick={async () => {
                 if (!window.confirm('Delete this conversation permanently? This cannot be undone.')) return;
                 await api(`/admin/chats/${active.id}`, token, { method: 'DELETE' }).catch(() => {});
@@ -351,9 +396,12 @@ function Chats({ token, socket, focusId, agentName, onlineSessions }) {
               }}><Trash2 size={14} /> Delete</button>
             </div>
             <div className="chat-body" ref={bodyRef}>
-              {messages.map((m) => (
+              {messages.map((m, i) => (
                 <div key={m.id} style={{ display: 'contents' }}>
-                  {m.sender !== 'system' && <div className={`msg-meta${m.sender === 'visitor' ? '' : ' right'}`}>{m.sender === 'visitor' ? 'Visitor' : m.sender === 'bot' ? 'AI assistant' : m.agent_name}</div>}
+                  {(i === 0 || new Date(m.created_at).toDateString() !== new Date(messages[i - 1].created_at).toDateString()) && (
+                    <div className="cv-day"><span>{new Date(m.created_at).toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' })}</span></div>
+                  )}
+                  {m.sender !== 'system' && <div className={`msg-meta${m.sender === 'visitor' ? '' : ' right'}`}>{m.sender === 'visitor' ? (active.visitor_name || 'Visitor') : m.sender === 'bot' ? 'AI assistant' : m.agent_name} · {new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>}
                   {/* In the console, team/AI messages sit on the right, visitor on the left. */}
                   <div className={`msg ${m.sender === 'visitor' ? 'agent' : m.sender === 'system' ? 'system' : 'visitor'} by-${m.sender}`}>{m.body}</div>
                 </div>
@@ -943,6 +991,8 @@ export default function Admin() {
   const [available, setAvailable] = useState(() => localStorage.getItem(AVAILABLE_KEY) !== 'false');
   const [visitors, setVisitors] = useState([]);
   const [focusChat, setFocusChat] = useState(null);
+  const [toast, setToast] = useState(null);
+  useEffect(() => { if (!toast) return undefined; const t = setTimeout(() => setToast(null), 7000); return () => clearTimeout(t); }, [toast]);
   const agentName = token ? agentNameFrom(token) : '';
   const openChat = (id, status = 'open') => { setFocusChat({ id, status, at: Date.now() }); setTab('chats'); };
   const toggleAvailable = () => {
@@ -957,11 +1007,17 @@ export default function Admin() {
   useEffect(() => {
     if (!token) return;
     document.title = `Agent console — ${brand.name}`;
-    const s = io({ auth: { token, available: localStorage.getItem(AVAILABLE_KEY) !== 'false' }, transports: ['websocket', 'polling'] });
+    const s = io({ auth: { token, available: localStorage.getItem(AVAILABLE_KEY) !== 'false' }, transports: ['polling', 'websocket'], reconnectionDelayMax: 4000 });
     setSocket(s);
     const loadVisitors = () => s.emit('agent:visitors', {}, (res) => res?.visitors && setVisitors(res.visitors));
     s.on('connect', loadVisitors);
     s.on('visitors', setVisitors);
+    const notify = (title, body) => {
+      setToast({ title, body, at: Date.now() });
+      if (window.Notification?.permission === 'granted' && document.visibilityState !== 'visible') new window.Notification(title, { body });
+    };
+    s.on('chat:new', (c) => notify('💬 New chat started', [c.name, c.email, c.phone].filter(Boolean).join(' · ') || 'A visitor opened the chat'));
+    s.on('contact:captured', (c) => notify('✅ Visitor shared contact details', [c.name, c.email, c.phone].filter(Boolean).join(' · ')));
     if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
     return () => s.disconnect();
   }, [token]);
@@ -1005,6 +1061,11 @@ export default function Admin() {
         </button>
         <button className="btn btn-sm" style={{ background: '#f2f2f7' }} onClick={logout}><LogOut size={14} /> Sign out</button>
       </div>
+      {toast && (
+        <button className="admin-toast" onClick={() => { setTab('chats'); setToast(null); }}>
+          <strong>{toast.title}</strong><span>{toast.body}</span><small>Open Live chats →</small>
+        </button>
+      )}
       <main className="admin-main">
         {tab === 'chats' && (
           <div className="vr-tiles c-tiles">
