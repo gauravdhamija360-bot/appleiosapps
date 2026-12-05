@@ -1,4 +1,9 @@
 <resources>
     <string name="app_name">iOS Apps Admin</string>
     <string name="settings_title">Alerts &amp; settings</string>
+    <string name="widget_desc">Live visitors and today\'s chats and quote requests</string>
+    <string name="sc_chats">Live chats</string>
+    <string name="sc_visitors">Live visitors</string>
+    <string name="sc_quotes">Quote requests</string>
+    <string name="sc_overview">Overview</string>
 </resources>

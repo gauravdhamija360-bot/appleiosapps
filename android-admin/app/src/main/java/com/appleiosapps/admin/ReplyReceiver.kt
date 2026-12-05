@@ -10,9 +10,22 @@ import androidx.core.app.RemoteInput
 class ReplyReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val sessionId = intent.getStringExtra(Notifier.EXTRA_SESSION) ?: return
+        if (sessionId == Tests.SESSION) {
+            val text = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(Notifier.KEY_REPLY)?.toString()?.trim()
+            if (intent.action == ACTION_REPLY) Tests.replied(context, text.orEmpty().ifEmpty { "(empty reply)" })
+            else Notifier.cancel(context, Notifier.chatId(sessionId))
+            return
+        }
         val service = LiveService.instance
         Log.i("ReplyReceiver", "${intent.action} for $sessionId, service running: ${service != null}")
-        if (service == null) { LiveService.start(context); return }
+        if (service == null) {
+            // Alerts were stopped by the phone: queue the reply, restart and send it once connected.
+            if (intent.action == ACTION_REPLY) {
+                RemoteInput.getResultsFromIntent(intent)?.getCharSequence(Notifier.KEY_REPLY)?.toString()?.trim()
+                    ?.takeIf { it.isNotEmpty() }?.let { synchronized(LiveService.pending) { LiveService.pending += sessionId to it } }
+            }
+            LiveService.start(context); return
+        }
         when (intent.action) {
             ACTION_REPLY -> {
                 val text = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(Notifier.KEY_REPLY)?.toString()?.trim()

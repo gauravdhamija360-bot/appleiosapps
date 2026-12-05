@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
-import { MessagesSquare, Inbox, LogOut, ArrowUp, UserPlus, XCircle, Bot, RefreshCw, Users, Smartphone, Monitor, Tablet, Send, MapPin, Search, Trash2, X, BarChart3 } from 'lucide-react';
+import { MessagesSquare, Inbox, LogOut, ArrowUp, UserPlus, XCircle, Bot, RefreshCw, Users, Smartphone, Monitor, Tablet, Send, MapPin, Search, Trash2, X, BarChart3, LayoutDashboard } from 'lucide-react';
 import { Logo } from '../components/Nav.jsx';
 import { brand } from '../data.js';
 import Analytics, { dur, EVENT_NAMES } from './Analytics.jsx';
+import Overview from './Overview.jsx';
 import { TZ_COUNTRY } from '../tzCountries.js';
 import { useLiveRefresh, LiveBadge } from './live.jsx';
 
@@ -206,13 +207,17 @@ function Login({ onLogin }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [show, setShow] = useState(false);
   const submit = async (e) => {
     e.preventDefault();
     setError('');
+    setBusy(true);
     const res = await fetch('/api/admin/login', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password, app: Boolean(nativeApp()) }),
     });
     const data = await res.json().catch(() => ({}));
+    setBusy(false);
     if (!res.ok) return setError(data.error || 'Login failed');
     localStorage.setItem(TOKEN_KEY, data.token);
     try { nativeApp()?.onToken(data.token, data.agent?.name || ''); } catch { /* not in the app */ }
@@ -225,10 +230,16 @@ function Login({ onLogin }) {
         <h1>Agent console</h1>
         <p style={{ margin: 0, color: 'var(--ink-2)' }}>Sign in to answer live chats and manage quote requests.</p>
         <div className="field"><label>Email</label><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" required /></div>
-        <div className="field"><label>Password</label><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required /></div>
+        <div className="field"><label>Password</label>
+          <div className="pw-wrap">
+            <input type={show ? 'text' : 'password'} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required />
+            <button type="button" className="pw-eye" onClick={() => setShow(!show)} aria-label={show ? 'Hide password' : 'Show password'}>{show ? '🙈' : '👁️'}</button>
+          </div>
+        </div>
         {error && <div className="form-alert error">{error}</div>}
-        <button className="btn btn-primary">Sign in</button>
-        <a href="/" style={{ textAlign: 'center', fontSize: 14 }}>← Back to website</a>
+        <button className="btn btn-primary login-go" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
+        {!nativeApp() && <a href="/" style={{ textAlign: 'center', fontSize: 14 }}>← Back to website</a>}
+        {nativeApp() && <small className="login-note">🔔 After signing in you'll get alerts for visitors, chats and leads, even when the app is closed.</small>}
       </form>
     </div>
   );
@@ -238,6 +249,10 @@ function Chats({ token, socket, focusId, agentName, onlineSessions }) {
   const [filter, setFilter] = useState('open');
   const [sessions, setSessions] = useState([]);
   const [activeId, setActiveId] = useState(null);
+  useEffect(() => {
+    try { nativeApp()?.onView?.('chats', activeId || ''); } catch { /* not in the app */ }
+    return () => { try { nativeApp()?.onView?.('', ''); } catch { /* not in the app */ } };
+  }, [activeId]);
   const inboxRef = useRef(null);
   // On a phone the open conversation takes the whole panel; bring it into view.
   useEffect(() => {
@@ -804,7 +819,7 @@ function RecordsSummary({ sum, onCountry, country }) {
   );
 }
 
-function Records({ token, socket, onOpenChat, liveIds }) {
+function Records({ token, socket, onOpenChat, liveIds, openVisitor }) {
   const [q, setQ] = useState('');
   const [segment, setSegment] = useState('');
   const [device, setDevice] = useState('');
@@ -812,7 +827,13 @@ function Records({ token, socket, onOpenChat, liveIds }) {
   const [sum, setSum] = useState(null);
   const [data, setData] = useState({ total: 0, rows: [] });
   const [page, setPage] = useState(0);
-  const [selected, setSelected] = useState(null);
+  const [selected, setSelected] = useState(openVisitor?.id ?? null);
+  useEffect(() => {
+    if (!openVisitor?.id) return undefined;
+    setSelected(openVisitor.id);
+    const t = setTimeout(() => { const el = document.querySelector(window.innerWidth <= 1100 ? '.visitor-detail' : '.records'); if (el) window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - 80, behavior: 'smooth' }); }, 500);
+    return () => clearTimeout(t);
+  }, [openVisitor]);
   const [PAGE, setPageSize] = usePageSize('records', 25);
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -971,14 +992,14 @@ function Inquiries({ token, socket }) {
   );
 }
 
-const ADMIN_TABS = ['analytics', 'chats', 'visitors', 'records', 'inquiries'];
+const ADMIN_TABS = ['overview', 'analytics', 'chats', 'visitors', 'records', 'inquiries'];
 const TAB_KEY = 'studio_admin_tab';
 /** Section to open: from the address first, then the last one used, else Analytics. */
 function initialTab() {
   const fromHash = window.location.hash.slice(1);
   if (ADMIN_TABS.includes(fromHash)) return fromHash;
   try { const saved = localStorage.getItem(TAB_KEY); if (ADMIN_TABS.includes(saved)) return saved; } catch { /* private mode */ }
-  return 'analytics';
+  return 'overview';
 }
 
 export default function Admin() {
@@ -999,11 +1020,16 @@ export default function Admin() {
     return () => { window.removeEventListener('popstate', onNav); window.removeEventListener('hashchange', onNav); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  // Tell the Android app which section is on screen (it skips alerts for the chat you're reading).
+  useEffect(() => { if (tab !== 'chats') { try { nativeApp()?.onView?.(tab, ''); } catch { /* not in the app */ } } }, [tab]);
+  // Keep the open section's button in view in the scrolling tab row (phones).
+  useEffect(() => { document.querySelector('.admin-bar .tabs button.active')?.scrollIntoView({ inline: 'center', block: 'nearest' }); }, [tab]);
   const [socket, setSocket] = useState(null);
   const [stats, setStats] = useState(null);
   const [available, setAvailable] = useState(() => localStorage.getItem(AVAILABLE_KEY) !== 'false');
   const [visitors, setVisitors] = useState([]);
   const [focusChat, setFocusChat] = useState(null);
+  const [openVisitor, setOpenVisitor] = useState(null);
   const [toast, setToast] = useState(null);
   useEffect(() => { if (!toast) return undefined; const t = setTimeout(() => setToast(null), 7000); return () => clearTimeout(t); }, [toast]);
   const agentName = token ? agentNameFrom(token) : '';
@@ -1061,6 +1087,9 @@ export default function Admin() {
       <div className="admin-bar">
         <a href="/" className="nav-brand" style={{ color: 'var(--ink)' }}><Logo /> Console</a>
         <div className="tabs">
+          <button className={tab === 'overview' ? 'active' : ''} onClick={() => setTab('overview')}>
+            <LayoutDashboard size={15} /> Overview
+          </button>
           <button className={tab === 'analytics' ? 'active' : ''} onClick={() => setTab('analytics')}>
             <BarChart3 size={15} /> Analytics
           </button>
@@ -1081,8 +1110,8 @@ export default function Admin() {
         <button className={`avail ${available ? 'on' : 'off'}`} onClick={toggleAvailable} title="Visitors see whether the team is online, and are offered a human when you are available">
           <i /> {available ? 'Available for chat' : 'Away'}
         </button>
-        {nativeApp() && <button className="btn btn-sm" style={{ background: '#f2f2f7' }} onClick={() => nativeApp().openSettings()}>🔔 Alerts</button>}
-        <button className="btn btn-sm" style={{ background: '#f2f2f7' }} onClick={logout}><LogOut size={14} /> Sign out</button>
+        {nativeApp() && <button className="btn btn-sm bar-btn" onClick={() => nativeApp().openSettings()}>🔔 Alerts</button>}
+        <button className="btn btn-sm bar-btn" onClick={logout} aria-label="Sign out" title="Sign out"><LogOut size={14} /><span className="hide-phone"> Sign out</span></button>
       </div>
       {toast && (
         <button className="admin-toast" onClick={() => { setTab('chats'); setToast(null); }}>
@@ -1098,10 +1127,14 @@ export default function Admin() {
             <GradTile icon="📥" label="New quote requests" value={stats?.new_inquiries ?? '–'} sub={`${stats?.total_inquiries ?? 0} in total`} grad="sky" onClick={() => setTab('inquiries')} />
           </div>
         )}
+        {tab === 'overview' && (
+          <Overview token={token} api={api} socket={socket} liveCount={visitors.length} inChatCount={visitors.filter((v) => v.inChat).length} agentName={agentName}
+            onTab={setTab} onOpenChat={openChat} onOpenVisitor={(id) => { setOpenVisitor({ id, at: Date.now() }); setTab('records'); }} />
+        )}
         {tab === 'analytics' && <Analytics token={token} api={api} socket={socket} liveCount={visitors.length} />}
         {tab === 'chats' && <Chats token={token} socket={socket} focusId={focusChat} agentName={agentName} onlineSessions={new Set(visitors.filter((v) => v.inChat).map((v) => v.chatSessionId))} />}
         {tab === 'visitors' && <Visitors socket={socket} visitors={visitors} agentName={agentName} onOpenChat={openChat} />}
-        {tab === 'records' && <Records token={token} socket={socket} onOpenChat={openChat} liveIds={new Set(visitors.map((x) => x.id))} />}
+        {tab === 'records' && <Records token={token} socket={socket} onOpenChat={openChat} liveIds={new Set(visitors.map((x) => x.id))} openVisitor={openVisitor} />}
         {tab === 'inquiries' && <Inquiries token={token} socket={socket} />}
       </main>
     </div>

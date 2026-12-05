@@ -19,7 +19,7 @@ const RANGES = [
   ['all', 'All time'],
 ];
 
-const fmt = (n) => (n >= 10000 ? `${(n / 1000).toFixed(n >= 100000 ? 0 : 1)}K` : Number(n || 0).toLocaleString());
+export const fmt = (n) => (n >= 10000 ? `${(n / 1000).toFixed(n >= 100000 ? 0 : 1)}K` : Number(n || 0).toLocaleString());
 const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
 /** 75 → "1m 15s" */
 export const dur = (sec) => {
@@ -77,7 +77,7 @@ function useWidth() {
 }
 
 /* ---------- Stat tile ---------- */
-const TILE_GRADS = {
+export const TILE_GRADS = {
   violet: 'linear-gradient(135deg, #7c3aed, #4f46e5)', teal: 'linear-gradient(135deg, #0f766e, #0284c7)',
   pink: 'linear-gradient(135deg, #be185d, #7c3aed)', blue: 'linear-gradient(135deg, #1d4ed8, #7c3aed)',
   green: 'linear-gradient(135deg, #047857, #0f766e)', amber: 'linear-gradient(135deg, #b45309, #be123c)',
@@ -99,23 +99,23 @@ function TileSpark({ values = [] }) {
 }
 
 /* ---------- Colour stat tile ---------- */
-function Stat({ label, value, prev, format = fmt, note, icon, grad = 'violet', spark }) {
+export function Stat({ label, value, prev, format = fmt, note, icon, grad = 'violet', spark, vs = 'previous period' }) {
   const delta = prev ? Math.round(((value - prev) / prev) * 100) : null;
   return (
     <div className="vr-tile an-tile" style={{ background: TILE_GRADS[grad] }}>
       <span className="vr-tile-label"><span aria-hidden="true">{icon}</span> {label}</span>
       <strong>{format(value)}</strong>
       {delta !== null && delta !== 0 && (
-        <small className="an-delta">{delta > 0 ? <ArrowUpRight size={13} /> : <ArrowDownRight size={13} />}{delta > 0 ? '+' : '−'}{Math.abs(delta)}% vs previous period</small>
+        <small className="an-delta">{delta > 0 ? <ArrowUpRight size={13} /> : <ArrowDownRight size={13} />}{delta > 0 ? '+' : '−'}{Math.abs(delta)}% vs {vs}</small>
       )}
-      {note ? <small>{note}</small> : (delta === 0 || delta === null) && <small>{prev ? 'Same as previous period' : 'No earlier data to compare'}</small>}
+      {note ? <small>{note}</small> : (delta === 0 || delta === null) && <small>{prev ? `Same as ${vs}` : 'No earlier data to compare'}</small>}
       <TileSpark values={spark} />
     </div>
   );
 }
 
 /* ---------- Line / area trend with crosshair tooltip ---------- */
-function Trend({ data, series, bucket, height = 240, format = fmt, axisFormat = format }) {
+export function Trend({ data, series, bucket, height = 240, format = fmt, axisFormat = format }) {
   const [ref, width] = useWidth();
   const [hover, setHover] = useState(null);
   const [table, setTable] = useState(false);
@@ -196,7 +196,7 @@ function Trend({ data, series, bucket, height = 240, format = fmt, axisFormat = 
 }
 
 /* ---------- Ranked horizontal bars ---------- */
-function BarList({ rows, empty = 'No data yet', labelOf = (r) => r.label, sub, format = fmt }) {
+export function BarList({ rows, empty = 'No data yet', labelOf = (r) => r.label, sub, format = fmt }) {
   const max = Math.max(1, ...rows.map((r) => r.value));
   if (!rows.length) return <p className="an-empty">{empty}</p>;
   return (
@@ -267,7 +267,7 @@ function Heatmap({ cells }) {
 }
 
 /* ---------- Funnel (ordinal blue steps) ---------- */
-function Funnel({ steps }) {
+export function Funnel({ steps }) {
   const top = Math.max(1, steps[0].value);
   return (
     <ul className="an-funnel">
@@ -288,9 +288,9 @@ const CARD_ICONS = {
   'How long visitors stay': '⏳', 'How far visitors scroll': '📜', 'Time spent on each page': '⏱️', 'What visitors do': '🎬',
   'Most clicked buttons, menu items and FAQs': '🖱️', 'Sections reached': '🧩',
 };
-const Card = ({ title, subtitle, children, wide }) => (
+export const Card = ({ title, subtitle, children, wide, icon, tools }) => (
   <section className={`an-card${wide ? ' wide' : ''}`}>
-    <header><h3><span className="an-ico" aria-hidden="true">{CARD_ICONS[title] || '📊'}</span>{title}</h3>{subtitle && <p>{subtitle}</p>}</header>
+    <header><h3><span className="an-ico" aria-hidden="true">{icon || CARD_ICONS[title] || '📊'}</span>{title}{tools}</h3>{subtitle && <p>{subtitle}</p>}</header>
     {children}
   </section>
 );

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="chats" android:enabled="true" android:icon="@drawable/sc_chats"
+        android:shortcutShortLabel="@string/sc_chats" android:shortcutLongLabel="@string/sc_chats">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="com.appleiosapps.admin" android:targetClass="com.appleiosapps.admin.MainActivity">
+            <extra android:name="target" android:value="chats" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="visitors" android:enabled="true" android:icon="@drawable/sc_visitors"
+        android:shortcutShortLabel="@string/sc_visitors" android:shortcutLongLabel="@string/sc_visitors">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="com.appleiosapps.admin" android:targetClass="com.appleiosapps.admin.MainActivity">
+            <extra android:name="target" android:value="visitors" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="inquiries" android:enabled="true" android:icon="@drawable/sc_quotes"
+        android:shortcutShortLabel="@string/sc_quotes" android:shortcutLongLabel="@string/sc_quotes">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="com.appleiosapps.admin" android:targetClass="com.appleiosapps.admin.MainActivity">
+            <extra android:name="target" android:value="inquiries" />
+        </intent>
+    </shortcut>
+    <shortcut android:shortcutId="overview" android:enabled="true" android:icon="@drawable/sc_overview"
+        android:shortcutShortLabel="@string/sc_overview" android:shortcutLongLabel="@string/sc_overview">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="com.appleiosapps.admin" android:targetClass="com.appleiosapps.admin.MainActivity">
+            <extra android:name="target" android:value="overview" />
+        </intent>
+    </shortcut>
+</shortcuts>

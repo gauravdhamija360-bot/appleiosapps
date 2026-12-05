@@ -31,6 +31,8 @@ object Notifier {
     const val CH_CHAT = "live_chat_v1"
     const val CH_LEADS = "leads_v1"
     const val CH_STATUS = "connection_v1"
+    const val CH_SUMMARY = "summary_v1"
+    const val ID_SUMMARY = 3
 
     const val ID_STATUS = 1
     const val ID_SIGNED_OUT = 2
@@ -64,6 +66,10 @@ object Notifier {
             description = "Contact details shared in chat and new quote requests"
             setSound(soundUri(ctx, R.raw.tone_lead), attrs(AudioAttributes.USAGE_NOTIFICATION))
             enableVibration(true); vibrationPattern = longArrayOf(0, 100, 60, 100)
+        })
+        nm.createNotificationChannel(NotificationChannel(CH_SUMMARY, "Daily summary", NotificationManager.IMPORTANCE_DEFAULT).apply {
+            description = "Today's visitors, chats and quote requests, every evening"
+            setSound(soundUri(ctx, R.raw.tone_lead), attrs(AudioAttributes.USAGE_NOTIFICATION))
         })
         nm.createNotificationChannel(NotificationChannel(CH_STATUS, "Connection status", NotificationManager.IMPORTANCE_MIN).apply {
             description = "Keeps alerts running in the background"
@@ -123,7 +129,7 @@ object Notifier {
 
     private var visitorSeq = 0
 
-    fun visitor(ctx: Context, title: String, body: String) {
+    fun visitor(ctx: Context, title: String, body: String, badge: String = "🟢", key: String = title) {
         visitorSeq = (visitorSeq + 1) % 50 // keep the latest 50 arrivals in the shade
         post(ctx, ID_VISITOR_BASE + visitorSeq,
             NotificationCompat.Builder(ctx, CH_VISITORS)
@@ -131,12 +137,53 @@ object Notifier {
                 .setColor(Color.parseColor("#00B894"))
                 .setContentTitle(title)
                 .setContentText(body)
+                .setLargeIcon(Avatars.of(key, badge))
                 .setStyle(NotificationCompat.BigTextStyle().bigText(body))
                 .setCategory(NotificationCompat.CATEGORY_STATUS)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setGroup("visitors")
+                .setSilent(quietNow())
                 .setAutoCancel(true)
                 .setContentIntent(openIntent(ctx, "visitors", 3))
+                .build())
+    }
+
+    private fun quietNow(): Boolean {
+        val c = java.util.Calendar.getInstance()
+        return Prefs.inQuietHours(c.get(java.util.Calendar.HOUR_OF_DAY) * 60 + c.get(java.util.Calendar.MINUTE))
+    }
+
+    // ---------------- Daily summary ----------------
+
+    fun summary(ctx: Context, s: Stats) {
+        fun plural(n: Int, one: String, many: String = "${one}s") = "$n ${if (n == 1) one else many}"
+        val change = if (s.yVisitors > 0) {
+            val d = Math.round((s.visitors - s.yVisitors) * 100.0 / s.yVisitors).toInt()
+            if (d == 0) " (same as yesterday)" else " (${if (d > 0) "↑" else "↓"}${Math.abs(d)}% vs yesterday)"
+        } else ""
+        val lines = mutableListOf(
+            "👥 ${plural(s.visitors, "visitor")}$change, ${s.newVisitors} new",
+            "📄 ${plural(s.pageviews, "page view")} · ⏱️ ${durText(s.avgEngagedSec)} per visitor",
+            "💬 ${plural(s.chats, "chat")} · 📇 ${plural(s.contacts, "contact")} shared",
+            "⭐ ${plural(s.quotes, "quote request")} today",
+        )
+        val todo = listOfNotNull(
+            if (s.waiting > 0) "${plural(s.waiting, "visitor")} waiting for a person" else null,
+            if (s.unanswered > 0) "${plural(s.unanswered, "chat")} waiting for your reply" else null,
+            if (s.newQuotes > 0) "${plural(s.newQuotes, "new quote")} to answer" else null,
+        )
+        if (todo.isNotEmpty()) lines += "⚡ " + todo.joinToString(" · ")
+        if (!s.aiOn) lines += "🤖 AI assistant is off"
+        val body = lines.joinToString("\n")
+        post(ctx, ID_SUMMARY,
+            NotificationCompat.Builder(ctx, CH_SUMMARY)
+                .setSmallIcon(R.drawable.ic_stat_live)
+                .setColor(ContextCompat.getColor(ctx, R.color.brand))
+                .setContentTitle("📊 Today: ${plural(s.visitors, "visitor")}, ${plural(s.chats, "chat")}, ${plural(s.quotes, "quote")}")
+                .setContentText(lines.first())
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setAutoCancel(true)
+                .setContentIntent(openIntent(ctx, "overview", 31))
                 .build())
     }
 
@@ -145,6 +192,7 @@ object Notifier {
     data class Line(val who: String, val text: String, val at: Long, val fromVisitor: Boolean)
 
     private val me = Person.Builder().setName("You").build()
+    private val lastRing = HashMap<String, Long>()
 
     /**
      * One notification per conversation, with the latest lines and actions to reply,
@@ -154,12 +202,26 @@ object Notifier {
         ctx: Context, sessionId: String, visitorName: String, headline: String?, lines: List<Line>,
         silent: Boolean = false, humanMode: Boolean = false,
     ) {
-        val visitor = Person.Builder().setName(visitorName).setKey(sessionId).setImportant(true).build()
+        val visitor = Person.Builder().setName(visitorName).setKey(sessionId).setImportant(true)
+            .setIcon(androidx.core.graphics.drawable.IconCompat.createWithBitmap(Avatars.of(sessionId, visitorName))).build()
+        // Two updates for the same chat within a few seconds (chat opened + first message…) ring once.
+        val now = System.currentTimeMillis()
+        val quiet = silent || synchronized(lastRing) { now - (lastRing[sessionId] ?: 0L) < 4_000 }
+        if (!quiet) synchronized(lastRing) { lastRing[sessionId] = now }
         val style = NotificationCompat.MessagingStyle(me).setConversationTitle(headline)
         lines.takeLast(6).forEach { l ->
             style.addMessage(l.text, l.at, if (l.fromVisitor) visitor else Person.Builder().setName(l.who).build())
         }
         val req = chatId(sessionId)
+        // A conversation shortcut puts the chat in Android's "Conversations" section with the visitor's avatar.
+        runCatching {
+            val sc = androidx.core.content.pm.ShortcutInfoCompat.Builder(ctx, "chat-$sessionId")
+                .setShortLabel(visitorName.take(24)).setLongLived(true).setPerson(visitor).setIcon(visitor.icon!!)
+                .setIntent(Intent(ctx, MainActivity::class.java).setAction(Intent.ACTION_VIEW).putExtra(EXTRA_TARGET, "chat/$sessionId"))
+                .setCategories(setOf("com.appleiosapps.admin.CHAT"))
+                .build()
+            androidx.core.content.pm.ShortcutManagerCompat.pushDynamicShortcut(ctx, sc)
+        }
         val replyIntent = PendingIntent.getBroadcast(
             ctx, req,
             Intent(ctx, ReplyReceiver::class.java).setAction(ReplyReceiver.ACTION_REPLY).putExtra(EXTRA_SESSION, sessionId),
@@ -177,7 +239,9 @@ object Notifier {
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
-            .setSilent(silent)
+            .setSilent(quiet)
+            .setShortcutId("chat-$sessionId")
+            .setLocusId(androidx.core.content.LocusIdCompat("chat-$sessionId"))
             .setContentIntent(openIntent(ctx, "chat/$sessionId", req))
             .addAction(reply)
         if (humanMode) {
@@ -198,6 +262,8 @@ object Notifier {
         NotificationCompat.Builder(ctx, CH_LEADS)
             .setSmallIcon(R.drawable.ic_stat_lead)
             .setColor(Color.parseColor("#F47230"))
+            .setLargeIcon(Avatars.of(target + title, if (target == "inquiries") "📥" else "⭐"))
+            .setGroup("leads")
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))

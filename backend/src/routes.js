@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { query } from './db.js';
 import { requireAgent, signAgentToken } from './auth.js';
 import { cleanAttribution } from './attribution.js';
+import { addOverviewRoutes } from './overview.js';
 
 export function createRouter(io) {
   const router = Router();
@@ -295,6 +296,8 @@ export function createRouter(io) {
       mix: mix.rows[0], funnel: funnel.rows[0],
     });
   });
+
+  addOverviewRoutes(router);
 
   // ---------- Visitor records ----------
   // Segments shared by the visitor list and its counts.

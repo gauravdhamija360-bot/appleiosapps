@@ -38,12 +38,28 @@ class LiveService : Service() {
     private var connected = false
     private var onSite = 0
 
+    private var networkCallback: android.net.ConnectivityManager.NetworkCallback? = null
+
     /** visitorId → last time we saw them (a visitor away for 30+ minutes counts as a new visit). */
     private val seen = HashMap<String, Long>()
     private val names = HashMap<String, String>()
     private val modes = HashMap<String, String>()
     private val history = HashMap<String, MutableList<Notifier.Line>>()
     private val notifiedWaiting = HashSet<String>()
+
+    /** Today's numbers for the status line and the home-screen widget. */
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val statsTick = object : Runnable {
+        override fun run() { loadStats(); handler.postDelayed(this, 5 * 60_000) }
+    }
+    private val statsSoon = Runnable { loadStats() }
+    private fun statsChanged() { handler.removeCallbacks(statsSoon); handler.postDelayed(statsSoon, 3_000) }
+    private fun loadStats() = Thread {
+        if (destroyed) return@Thread
+        Stats.fetch()
+        StatsWidget.render(this)
+        updateStatus()
+    }.start()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -56,13 +72,19 @@ class LiveService : Service() {
         val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING else 0
         ServiceCompat.startForeground(this, Notifier.ID_STATUS, Notifier.status(this, statusText), type)
         if (Prefs.token == null) { stopSelf(); return START_NOT_STICKY }
-        if (!started) { started = true; connect() }
+        if (!started) { started = true; connect(); handler.post(statsTick); DailySummary.schedule(this); watchNetwork() }
+        Watchdog.schedule(this)
         return START_STICKY
     }
 
     override fun onDestroy() {
         destroyed = true
         instance = null
+        handler.removeCallbacksAndMessages(null)
+        networkCallback?.let { runCatching { getSystemService(android.net.ConnectivityManager::class.java).unregisterNetworkCallback(it) } }
+        Health.connected = false
+        StatsWidget.onSite = null
+        StatsWidget.render(this)
         socket?.off(); socket?.disconnect(); socket = null
         super.onDestroy()
     }
@@ -89,23 +111,26 @@ class LiveService : Service() {
         s.on(Socket.EVENT_CONNECT) {
             Log.i(TAG, "connected to ${Prefs.server}")
             connected = true
+            Health.connected = true; Health.connectedSince = System.currentTimeMillis(); Health.lastEventAt = System.currentTimeMillis()
+            flushPending(s)
             s.emit("agent:visitors", JSONObject(), Ack { args ->
                 (args.firstOrNull() as? JSONObject)?.optJSONArray("visitors")?.let { onVisitors(it) }
             })
             updateStatus()
         }
-        s.on(Socket.EVENT_DISCONNECT) { args -> Log.i(TAG, "disconnected: ${args.joinToString()}"); connected = false; updateStatus() }
+        s.on(Socket.EVENT_DISCONNECT) { args -> Log.i(TAG, "disconnected: ${args.joinToString()}"); connected = false; Health.connected = false; updateStatus() }
         s.on(Socket.EVENT_CONNECT_ERROR) { args ->
             Log.w(TAG, "connect error: ${args.joinToString { (it as? Throwable)?.let { e -> "$e ${e.cause}" } ?: it.toString() }}")
-            connected = false; updateStatus()
+            connected = false; Health.connected = false; Health.lastError = args.firstOrNull()?.toString()?.take(120); updateStatus()
         }
+        s.onAnyIncoming { Health.lastEventAt = System.currentTimeMillis() }
         s.on("visitors") { args -> (args.firstOrNull() as? JSONArray)?.let { onVisitors(it) } }
         s.on("session:update") { args -> (args.firstOrNull() as? JSONObject)?.let { onSession(it) } }
         s.on("message") { args -> (args.firstOrNull() as? JSONObject)?.let { onMessage(it) } }
-        s.on("session:waiting") { args -> (args.firstOrNull() as? JSONObject)?.optString("sessionId")?.let { onWaiting(it) } }
-        s.on("chat:new") { args -> (args.firstOrNull() as? JSONObject)?.let { onChatNew(it) } }
-        s.on("contact:captured") { args -> (args.firstOrNull() as? JSONObject)?.let { onContact(it) } }
-        s.on("inquiry:new") { args -> (args.firstOrNull() as? JSONObject)?.let { onInquiry(it) } }
+        s.on("session:waiting") { args -> statsChanged(); (args.firstOrNull() as? JSONObject)?.optString("sessionId")?.let { onWaiting(it) } }
+        s.on("chat:new") { args -> statsChanged(); (args.firstOrNull() as? JSONObject)?.let { onChatNew(it) } }
+        s.on("contact:captured") { args -> statsChanged(); (args.firstOrNull() as? JSONObject)?.let { onContact(it) } }
+        s.on("inquiry:new") { args -> statsChanged(); (args.firstOrNull() as? JSONObject)?.let { onInquiry(it) } }
         if (destroyed) return@Thread // alerts were stopped or restarted meanwhile
         socket = s
         s.connect()
@@ -123,8 +148,10 @@ class LiveService : Service() {
 
     private fun updateStatus() {
         if (destroyed) return
+        val s = Stats.cached()?.takeIf { System.currentTimeMillis() - it.at < 30 * 60_000 }
+        val today = s?.let { " · ${it.visitors} today · ${it.chats} chats" + if (it.waiting > 0) " · ${it.waiting} waiting" else "" } ?: ""
         val text = if (!connected) "Reconnecting to ${host()}…"
-        else "${onSite} on the site now · ${if (Prefs.stayAvailable) "you're available for chat" else "watching ${host()}"}"
+        else "${onSite} on the site now$today${if (Prefs.stayAvailable) " · available" else ""}"
         statusText = text
         runCatching { NotificationManagerCompat.from(this).notify(Notifier.ID_STATUS, Notifier.status(this, text)) }
     }
@@ -150,10 +177,12 @@ class LiveService : Service() {
             seen[id] = now
             val arrivedNow = v.optLong("firstSeen", 0) >= startedAt - 5_000
             if ((!baselineDone && !arrivedNow) || (last != null && now - last < 30 * 60_000)) continue
+            statsChanged()
             if (Prefs.alertVisitors) notifyVisitor(v)
         }
         seen.entries.removeAll { now - it.value > 3 * 3600_000 }
         baselineDone = true
+        if (StatsWidget.onSite != onSite) { StatsWidget.onSite = onSite; StatsWidget.render(this) }
         updateStatus()
     }
 
@@ -168,7 +197,8 @@ class LiveService : Service() {
             "Viewing: $page",
             "Came from: $source",
         ).joinToString("\n")
-        Notifier.visitor(this, "🟢 New visitor${if (where.isNotEmpty()) " from $where" else ""}", body)
+        val flag = where.takeWhile { !it.isWhitespace() }.takeIf { it.isNotEmpty() && !it[0].isLetterOrDigit() } ?: "🟢"
+        Notifier.visitor(this, "🟢 New visitor${if (where.isNotEmpty()) " from $where" else ""}", body, flag, v.optString("id"))
     }
 
     /** Country from the IP lookup when available, otherwise from the browser's time zone. */
@@ -211,7 +241,7 @@ class LiveService : Service() {
         val lines = history.getOrPut(sid) { mutableListOf() }
         lines += Notifier.Line(who, body, at, sender == "visitor")
         while (lines.size > 12) lines.removeAt(0)
-        if (sender == "visitor" && Prefs.alertMessages) {
+        if (sender == "visitor" && Prefs.alertMessages && !isWatching(sid)) {
             val headline = when (modes[sid]) {
                 "agent" -> "You're chatting"
                 "waiting" -> "🙋 Wants a person"
@@ -225,6 +255,7 @@ class LiveService : Service() {
     private fun onWaiting(sid: String) {
         if (sid.isEmpty() || !Prefs.alertWaiting || !notifiedWaiting.add(sid)) return
         modes[sid] = "waiting"
+        if (isWatching(sid)) return
         val lines = history.getOrPut(sid) { mutableListOf() }
         val prompt = lines + Notifier.Line(nameOf(sid), "🙋 I'd like to talk to a person", System.currentTimeMillis(), true)
         Notifier.chat(this, sid, nameOf(sid), "🙋 Wants a person — reply to join", prompt)
@@ -237,8 +268,9 @@ class LiveService : Service() {
         if (name != null) names[sid] = name
         if (!Prefs.alertNewChat) return
         val detail = listOf("email", "phone").map { c.optString(it) }.filter { it.isNotBlank() && it != "null" }.joinToString(" · ")
-        val line = Notifier.Line(nameOf(sid), "💬 Started a chat${if (detail.isNotEmpty()) " ($detail)" else ""}", System.currentTimeMillis(), true)
-        Notifier.chat(this, sid, nameOf(sid), "💬 New chat", (history[sid] ?: emptyList<Notifier.Line>()) + line)
+        val line = Notifier.Line(nameOf(sid), "💬 Opened the chat${if (detail.isNotEmpty()) " ($detail)" else ""}", System.currentTimeMillis(), true)
+        if (isWatching(sid)) return
+        Notifier.chat(this, sid, nameOf(sid), "💬 New chat opened", (history[sid] ?: emptyList<Notifier.Line>()) + line)
     }
 
     private fun onContact(c: JSONObject) {
@@ -267,7 +299,8 @@ class LiveService : Service() {
     fun reply(sessionId: String, text: String) {
         val s = socket
         if (s == null || !s.connected()) {
-            addLocal(sessionId, "⚠️ Not sent (no connection): $text"); return
+            synchronized(pending) { pending += sessionId to text }
+            addLocal(sessionId, "⏳ Sending when the connection is back: $text"); return
         }
         Log.i(TAG, "sending reply to $sessionId")
         var answered = false
@@ -279,6 +312,35 @@ class LiveService : Service() {
             if (err != null) addLocal(sessionId, "⚠️ Not sent: $err")
             else synchronized(this) { modes[sessionId] = "agent"; refresh(sessionId) }
         })
+    }
+
+    private fun flushPending(s: Socket) {
+        val queued = synchronized(pending) { pending.toList().also { pending.clear() } }
+        if (queued.isEmpty()) return
+        handler.postDelayed({ queued.forEach { (sid, text) -> reply(sid, text) } }, 1_500)
+    }
+
+    /** True while that chat is open on screen in the app (no need to ring). */
+    private fun isWatching(sid: String) = MainActivity.inForeground && MainActivity.openChat == sid
+
+    /** Reconnects straight away when the phone gets a network back (Wi-Fi ↔ mobile data, leaving airplane mode…). */
+    private fun watchNetwork() {
+        val cm = getSystemService(android.net.ConnectivityManager::class.java)
+        val cb = object : android.net.ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: android.net.Network) {
+                handler.postDelayed({
+                    val s = socket
+                    if (!destroyed && s != null && !s.connected()) { Log.i(TAG, "network back: reconnecting"); s.disconnect(); s.connect() }
+                }, 1_500)
+            }
+        }
+        runCatching { cm.registerDefaultNetworkCallback(cb); networkCallback = cb }
+    }
+
+    /** Called by the watchdog: reconnect if the connection has been down for a while. */
+    fun nudge() {
+        val s = socket ?: return
+        if (!s.connected()) { Log.i(TAG, "watchdog: reconnecting"); s.disconnect(); s.connect() }
     }
 
     fun handBack(sessionId: String) {
@@ -305,6 +367,8 @@ class LiveService : Service() {
         private const val TAG = "LiveService"
         @Volatile var instance: LiveService? = null
             private set
+        /** Replies typed while offline or while alerts were restarting: sent once connected. */
+        val pending = mutableListOf<Pair<String, String>>()
 
         fun start(ctx: Context) {
             if (Prefs.token == null) return

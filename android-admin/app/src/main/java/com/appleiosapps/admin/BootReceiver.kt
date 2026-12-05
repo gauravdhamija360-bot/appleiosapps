@@ -8,5 +8,8 @@ import android.content.Intent
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (Prefs.token != null) LiveService.start(context)
+        DailySummary.schedule(context)
+        Watchdog.schedule(context)
+        StatsWidget.render(context)
     }
 }
