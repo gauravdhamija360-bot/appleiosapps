@@ -55,7 +55,7 @@ export function createRouter(io) {
     if (!agent || !(await bcrypt.compare(password, agent.password_hash))) {
       return res.status(401).json({ error: 'Invalid email or password' });
     }
-    res.json({ token: signAgentToken(agent), agent: { id: agent.id, name: agent.name, email: agent.email } });
+    res.json({ token: signAgentToken(agent, { app: req.body?.app === true }), agent: { id: agent.id, name: agent.name, email: agent.email } });
   });
 
   // ---------- Agent console ----------

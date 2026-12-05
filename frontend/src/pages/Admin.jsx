@@ -8,6 +8,8 @@ import { TZ_COUNTRY } from '../tzCountries.js';
 import { useLiveRefresh, LiveBadge } from './live.jsx';
 
 const TOKEN_KEY = 'studio_agent_token';
+// Present when the console runs inside the Android admin app (see android-admin/).
+const nativeApp = () => (typeof window !== 'undefined' ? window.AdminApp : undefined);
 const AVAILABLE_KEY = 'studio_agent_available';
 
 /** The signed-in agent's name, read from the login token (display only). */
@@ -208,11 +210,12 @@ function Login({ onLogin }) {
     e.preventDefault();
     setError('');
     const res = await fetch('/api/admin/login', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password, app: Boolean(nativeApp()) }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) return setError(data.error || 'Login failed');
     localStorage.setItem(TOKEN_KEY, data.token);
+    try { nativeApp()?.onToken(data.token, data.agent?.name || ''); } catch { /* not in the app */ }
     onLogin(data.token);
   };
   return (
@@ -235,6 +238,11 @@ function Chats({ token, socket, focusId, agentName, onlineSessions }) {
   const [filter, setFilter] = useState('open');
   const [sessions, setSessions] = useState([]);
   const [activeId, setActiveId] = useState(null);
+  const inboxRef = useRef(null);
+  // On a phone the open conversation takes the whole panel; bring it into view.
+  useEffect(() => {
+    if (activeId && window.matchMedia('(max-width: 900px)').matches) inboxRef.current?.scrollIntoView({ block: 'start' });
+  }, [activeId]);
   const [messages, setMessages] = useState([]);
   const [draft, setDraft] = useState('');
   const [visitorTyping, setVisitorTyping] = useState(false);
@@ -307,6 +315,7 @@ function Chats({ token, socket, focusId, agentName, onlineSessions }) {
     ...messages.map((m) => `[${new Date(m.created_at).toLocaleString()}] ${m.sender === 'visitor' ? (active.visitor_name || 'Visitor') : m.sender === 'bot' ? 'AI assistant' : m.sender === 'system' ? 'System' : m.agent_name}: ${m.body}`),
   ].join('\n');
   const downloadTranscript = () => {
+    if (nativeApp()) { nativeApp().shareText(transcriptText(), `Chat with ${active.visitor_name || 'visitor'}`); return; }
     const url = URL.createObjectURL(new Blob([transcriptText()], { type: 'text/plain' }));
     const a = Object.assign(document.createElement('a'), { href: url, download: `chat-${(active.visitor_name || active.id.slice(0, 8)).replace(/\W+/g, '-')}.txt` });
     a.click(); URL.revokeObjectURL(url);
@@ -320,7 +329,7 @@ function Chats({ token, socket, focusId, agentName, onlineSessions }) {
   const emit = (event) => socket.emit(event, { sessionId: activeId });
 
   return (
-    <div className="inbox">
+    <div className={`inbox${active ? ' has-active' : ''}`} ref={inboxRef}>
       <div className="inbox-list">
         <div className="ci-head"><strong>Conversations</strong><LiveBadge at={chatsAt} /></div>
         <div className="ci-search"><Search size={14} /><input placeholder="Search name, email, phone, message…" value={search} onChange={(e) => { setSearch(e.target.value); setChatPage(0); }} /></div>
@@ -360,6 +369,7 @@ function Chats({ token, socket, focusId, agentName, onlineSessions }) {
         ) : (
           <>
             <div className="convo-head cv-hero">
+              <button type="button" className="cv-back" onClick={() => setActiveId(null)}>← Chats</button>
               <Avatar v={{ id: active.visitor_id || active.id, name: active.visitor_name || active.visitor_email }} size={48} />
               <div className="cv-who">
                 <strong>{active.visitor_name || 'Anonymous visitor'} <span className={`mode ${active.mode}`}>{active.mode === 'bot' ? '🤖 AI is replying' : active.mode === 'waiting' ? '🙋 Wants a human' : `👤 ${active.agent_name || 'Team'} is chatting`}</span></strong>
@@ -973,6 +983,7 @@ function initialTab() {
 
 export default function Admin() {
   const [token, setToken] = useState(() => localStorage.getItem(TOKEN_KEY));
+  const [startChat] = useState(() => (window.location.hash.match(/^#chat\/([0-9a-f-]{36})$/i) || [])[1]);
   // The open section lives in the address (#records, #chats…) so a reload or the Back button keeps your place.
   const [tab, setTabState] = useState(initialTab);
   const setTab = useCallback((next) => {
@@ -1004,7 +1015,16 @@ export default function Admin() {
     socket?.emit('agent:availability', { available: next });
   };
 
-  const logout = useCallback(() => { localStorage.removeItem(TOKEN_KEY); setToken(null); }, []);
+  const logout = useCallback(() => { localStorage.removeItem(TOKEN_KEY); setToken(null); try { nativeApp()?.onLogout(); } catch { /* not in the app */ } }, []);
+  useEffect(() => {
+    window.adminOpenChat = (id) => openChat(id);
+    window.adminOpenTab = (t) => ADMIN_TABS.includes(t) && setTab(t);
+    if (startChat) openChat(startChat);
+    return () => { delete window.adminOpenChat; delete window.adminOpenTab; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // Keep the app's background notifications signed in with the same account.
+  useEffect(() => { if (token) { try { nativeApp()?.onToken(token, agentNameFrom(token)); } catch { /* not in the app */ } } }, [token]);
 
   useEffect(() => {
     if (!token) return;
@@ -1061,6 +1081,7 @@ export default function Admin() {
         <button className={`avail ${available ? 'on' : 'off'}`} onClick={toggleAvailable} title="Visitors see whether the team is online, and are offered a human when you are available">
           <i /> {available ? 'Available for chat' : 'Away'}
         </button>
+        {nativeApp() && <button className="btn btn-sm" style={{ background: '#f2f2f7' }} onClick={() => nativeApp().openSettings()}>🔔 Alerts</button>}
         <button className="btn btn-sm" style={{ background: '#f2f2f7' }} onClick={logout}><LogOut size={14} /> Sign out</button>
       </div>
       {toast && (

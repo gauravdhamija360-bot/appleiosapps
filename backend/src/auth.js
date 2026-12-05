@@ -1,9 +1,10 @@
 import jwt from 'jsonwebtoken';
 import { config } from './config.js';
 
-export function signAgentToken(agent) {
+// The Android admin app keeps its sign-in for 90 days (it runs in the background for notifications).
+export function signAgentToken(agent, { app = false } = {}) {
   return jwt.sign({ sub: agent.id, name: agent.name, email: agent.email }, config.jwtSecret, {
-    expiresIn: '12h',
+    expiresIn: app ? '90d' : '12h',
   });
 }
 

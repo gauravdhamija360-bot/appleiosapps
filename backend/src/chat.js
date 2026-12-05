@@ -199,7 +199,7 @@ export function attachChat(io) {
     if (agent) {
       // ---------------- Agent sockets ----------------
       socket.join('agents');
-      onlineAgents.set(socket.id, { agent, available: socket.handshake.auth?.available !== false });
+      onlineAgents.set(socket.id, { agent, available: ![false, 'false'].includes(socket.handshake.auth?.available) });
       broadcastPresence();
 
       on('agent:availability', ({ available }, ack) => {
